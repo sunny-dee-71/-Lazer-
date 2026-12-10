@@ -98,15 +98,17 @@ def provision(rebuild=False):
 
 
 def shell_path(path):
-    value = str(Path(path).absolute()).replace('\\', '/')
+    value = str(Path(path).resolve()).replace('\\', '/')
     return '/' + value[0].lower() + value[2:] if os.name == 'nt' else value
 
 
 def fetch_file(name, url, sha, filename):
     dest = BASE / name
-    if not dest.exists():
-        bootstrap.download(name, dict(url=url, sha256=sha, file=filename), dest)
     result = dest / filename
+    if not result.exists():
+        bootstrap.download(name, dict(url=url, sha256=sha, file=filename), dest)
+    if not result.exists():
+        raise RuntimeError(f'{name}: downloaded file missing at {result}')
     if hashlib.sha256(result.read_bytes()).hexdigest() != sha:
         raise RuntimeError(f'{name}: cached SHA-256 mismatch')
     return result
@@ -157,6 +159,20 @@ def git_bash():
     raise RuntimeError('FFmpeg needs Git for Windows bash')
 
 
+def make_path_formatter(tool_exe):
+    if os.name != 'nt':
+        return lambda p: str(Path(p).resolve())
+    tool_path = Path(tool_exe).resolve()
+    git = shutil.which('git')
+    git_roots = [r.resolve() for r in list(Path(git).resolve().parents)[:2]] if git else []
+    has_msys_dll = any(
+        (parent / 'msys-2.0.dll').exists()
+        for parent in [tool_path.parent, *list(tool_path.parents)[:3]]
+    )
+    uses_msys = has_msys_dll or any(tool_path.is_relative_to(root) for root in git_roots)
+    return lambda p: shell_path(p) if uses_msys else str(Path(p).resolve())
+
+
 def build_dependency():
     BASE.mkdir(parents=True, exist_ok=True)
     # Use the existing downloader inside the shared toolchain cache.
@@ -185,16 +201,28 @@ def build_dependency():
     if not gpg or not gpgv:
         raise RuntimeError('GnuPG (gpg and gpgv) is required to verify the pinned FFmpeg release')
     keyring = BASE / 'keyring'; keyring.mkdir(exist_ok=True)
-    # Git's GnuPG uses MSYS paths; native POSIX uses ordinary absolute paths.
-    gp = lambda p: shell_path(p) if os.name == 'nt' else str(p)
+    gpg_path = make_path_formatter(gpg)
+    gpgv_path = make_path_formatter(gpgv)
     # gpgv verifies against only the hash-pinned public key. No user keyring,
     # trust database or gpg-agent/socket is needed in the long hash-keyed path.
     public_keyring = keyring / 'release.gpg'
-    subprocess.run([gpg, '--batch', '--yes', '--dearmor', '--output', gp(public_keyring), gp(key)],
-                   check=True, capture_output=True)
-    verified = subprocess.run([gpgv, '--homedir', gp(keyring), '--keyring', gp(public_keyring),
-                               '--status-fd', '1', gp(signature), gp(archive)],
-                              check=True, capture_output=True, text=True)
+    dearmor = subprocess.run(
+        [gpg, '--batch', '--yes', '--dearmor', '--output', gpg_path(public_keyring), gpg_path(key)],
+        capture_output=True, text=True
+    )
+    if dearmor.returncode != 0:
+        raise RuntimeError(
+            f'gpg --dearmor failed (exit {dearmor.returncode}): {dearmor.stderr.strip() or dearmor.stdout.strip()}'
+        )
+    verified = subprocess.run(
+        [gpgv, '--homedir', gpgv_path(keyring), '--keyring', gpgv_path(public_keyring),
+         '--status-fd', '1', gpgv_path(signature), gpgv_path(archive)],
+        capture_output=True, text=True
+    )
+    if verified.returncode != 0:
+        raise RuntimeError(
+            f'gpgv failed (exit {verified.returncode}): {verified.stderr.strip() or verified.stdout.strip()}'
+        )
     if '[GNUPG:] VALIDSIG '+LOCK['fingerprint']+' ' not in verified.stdout:
         raise RuntimeError('FFmpeg signature fingerprint mismatch')
     source_tree_hash = verify_source(archive, source)
