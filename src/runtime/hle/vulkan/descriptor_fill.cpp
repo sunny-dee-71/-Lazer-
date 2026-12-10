@@ -176,19 +176,19 @@ VkResult VKAPI_CALL allocate_sets(VkDevice device, const VkDescriptorSetAllocate
 // (or VK_ERROR_FRAGMENTED_POOL) instead. A game written against the lenient
 // behaviour does not handle the failure, so a material or light data set is
 // left unbound for that frame and the scene flickers. Pools are created with
-// maxSets and every plain pool size multiplied by a small factor (default 2), so
+// maxSets and every plain pool size multiplied by an opt-in factor, so
 // the strict driver has the room the lenient one never checked for. A pool the
 // driver refuses at the larger size is created again exactly as the game asked.
 // Pools with extension structures, and sizes that are not plain descriptor
 // counts (inline uniform blocks count bytes, mutable and acceleration structure
-// descriptors), are created unchanged. VENTURE_VULKAN_POOL_HEADROOM=1 turns this
-// off; 2 to 8 sets the factor.
+// descriptors), are created unchanged. Headroom is disabled by default;
+// VENTURE_VULKAN_POOL_HEADROOM=2 to 8 opts in.
 VkResult VKAPI_CALL create_pool(VkDevice device, const VkDescriptorPoolCreateInfo* info,
                                 const VkAllocationCallbacks* alloc, VkDescriptorPool* out) {
   auto create = host<PFN_vkCreateDescriptorPool>(device, "vkCreateDescriptorPool");
   static const std::uint32_t factor = [] {
     const auto* value = venture::environment::getenv("VENTURE_VULKAN_POOL_HEADROOM");
-    if (!value || !*value) return 2u;
+    if (!value || !*value) return 1u;
     return std::uint32_t(std::clamp(std::strtoul(value, nullptr, 10), 1ul, 8ul));
   }();
   if (factor <= 1 || !info || info->pNext || !info->poolSizeCount || !info->pPoolSizes || !info->maxSets)
