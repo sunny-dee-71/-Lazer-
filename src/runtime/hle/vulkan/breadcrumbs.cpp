@@ -19,10 +19,12 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include "breadcrumb_streams.h"
 #include "common/log.h"
 #include "internal.h"
+#include "mods/shader_overrides.h"
 #include "vulkan.h"
 
 namespace venture::vulkan {
@@ -310,8 +312,14 @@ void VKAPI_CALL execute_commands(VkCommandBuffer c, std::uint32_t n, const VkCom
 }
 void VKAPI_CALL bind_pipeline(VkCommandBuffer c, VkPipelineBindPoint p,
                               VkPipeline pipeline) {
-  next<PFN_vkCmdBindPipeline, "vkCmdBindPipeline">(command_device(c))(c, p,
-                                                                      pipeline);
+  const VkDevice device = command_device(c);
+  // DLL-MODS: resolve a live shader override without changing breadcrumb state.
+  const VkPipeline bound =
+      p == VK_PIPELINE_BIND_POINT_GRAPHICS
+          ? shader_overrides::resolve(device, pipeline)
+          : pipeline;
+  next<PFN_vkCmdBindPipeline, "vkCmdBindPipeline">(device)(c, p, bound);
+  if (!prepared_devices.load(std::memory_order_relaxed)) return;
   std::lock_guard lock(mutex);
   commands[c].bindings[p].pipeline = pipeline;
 }
@@ -340,10 +348,12 @@ VkResult VKAPI_CALL create_shader(VkDevice d, const VkShaderModuleCreateInfo* i,
   auto r =
       next<PFN_vkCreateShaderModule, "vkCreateShaderModule">(d)(d, i, a, out);
   if (r == VK_SUCCESS) {
-    std::lock_guard lock(mutex);
-    shaders[*out] = hash(*i);
-    write_capture(std::format("shader-{:016x}.spv", shaders[*out]), i->pCode,
-                  i->codeSize);
+    const auto module_hash = hash(*i);
+    {
+      std::lock_guard lock(mutex);
+      shaders[*out] = module_hash;
+    }
+    write_capture(std::format("shader-{:016x}.spv", module_hash), i->pCode, i->codeSize);
   }
   return r;
 }
@@ -367,8 +377,16 @@ VkResult VKAPI_CALL create_graphics(VkDevice d, VkPipelineCache cache,
                                     const VkGraphicsPipelineCreateInfo* info,
                                     const VkAllocationCallbacks* a,
                                     VkPipeline* out) {
-  auto r = next<PFN_vkCreateGraphicsPipelines, "vkCreateGraphicsPipelines">(d)(
-      d, cache, n, info, a, out);
+  auto r =
+      next<PFN_vkCreateGraphicsPipelines, "vkCreateGraphicsPipelines">(d)(
+          d, cache, n, info, a, out);
+  // DLL-MODS: prepare variants outside the breadcrumb registry.
+  if (r == VK_SUCCESS)
+    shader_overrides::prepare(
+        d, cache, n, info, out,
+        next<PFN_vkCreateGraphicsPipelines, "vkCreateGraphicsPipelines">(d),
+        next<PFN_vkDestroyPipeline, "vkDestroyPipeline">(d));
+  if (!prepared_devices.load(std::memory_order_relaxed)) return r;
   std::lock_guard lock(mutex);
   for (std::uint32_t i = 0; i < n; ++i)
     if (out[i]) {
@@ -475,11 +493,22 @@ DESTROY(vkDestroyImage, VkImage, images)
 DESTROY(vkDestroyImageView, VkImageView, views)
 DESTROY(vkDestroyBuffer, VkBuffer, buffers)
 DESTROY(vkDestroyShaderModule, VkShaderModule, shaders)
-DESTROY(vkDestroyPipeline, VkPipeline, pipelines)
 DESTROY(vkDestroyDescriptorUpdateTemplate, VkDescriptorUpdateTemplate,
         templates)
 DESTROY(vkDestroyDescriptorSetLayout, VkDescriptorSetLayout, layouts)
 #undef DESTROY
+void VKAPI_CALL destroy_pipelines(VkDevice d, VkPipeline pipeline,
+                                  const VkAllocationCallbacks* a) {
+  {
+    std::lock_guard lock(mutex);
+    pipelines.erase(pipeline);
+  }
+  const auto destroy =
+      next<PFN_vkDestroyPipeline, "vkDestroyPipeline">(d);
+  // DLL-MODS: release the associated feature-owned pipeline variant.
+  shader_overrides::destroy(d, pipeline, destroy);
+  destroy(d, pipeline, a);
+}
 VkResult VKAPI_CALL allocate_memory(VkDevice d, const VkMemoryAllocateInfo* i,
                                     const VkAllocationCallbacks* a,
                                     VkDeviceMemory* out) {
@@ -968,9 +997,17 @@ void report_breadcrumbs(VkDevice d, VkQueue queue) {
   }
 }
 PFN_vkVoidFunction breadcrumb_proc(std::string_view name) {
-  if (!prepared_devices.load(std::memory_order_relaxed)) return nullptr;
 #define FN(n, f) \
   if (name == #n) return reinterpret_cast<PFN_vkVoidFunction>(f)
+  if (!prepared_devices.load(std::memory_order_relaxed)) {
+    FN(vkCreateGraphicsPipelines, create_graphics);
+    if (shader_overrides::has_targets()) {
+      // DLL-MODS: expose hooks before breadcrumb collection is initialized.
+      FN(vkCmdBindPipeline, bind_pipeline);
+      FN(vkDestroyPipeline, destroy_pipelines);
+    }
+    return nullptr;
+  }
   FN(vkBeginCommandBuffer, begin);
   FN(vkCmdExecuteCommands, execute_commands);
   FN(vkCmdBindPipeline, bind_pipeline);

@@ -39,7 +39,7 @@ Response get_loopback(uint16_t port, std::string_view path,
 Response post_loopback(uint16_t port, std::string_view path,
                        const Fields &fields, std::stop_token stop = {});
 std::string get_public(std::string url, std::stop_token stop = {});
-// Venture's latest published release from GitHub's API; no account data is sent.
+// Lazer's latest published release from GitHub's API; no account data is sent.
 Response get_latest_release(std::stop_token stop = {});
 // OculusDB's public package lookup (oculusdb.rui2015.me): only the package
 // name is sent, with no account data.
@@ -58,9 +58,15 @@ RangeDecision check_range(long status, uint64_t offset, uint64_t expected,
 using Progress = std::function<void(uint64_t done, uint64_t total)>;
 void download(std::string url, const fs::path &destination, uint64_t expected,
               std::stop_token stop, const Progress &progress);
-// Venture's own release files: https on github.com or githubusercontent.com only.
+// Lazer's own release files: https on github.com or githubusercontent.com only.
 bool allowed_release(std::string_view url);
 void download_release(std::string url, const fs::path &destination, uint64_t expected,
                       std::stop_token stop, const Progress &progress);
 std::string get_release_text(std::string url, std::stop_token stop = {});
+bool allowed_rclone_release_url(std::string_view url);
+Response get_latest_rclone_release(std::stop_token stop = {});
+std::string get_rclone_license(std::string_view tag, std::stop_token stop = {});
+void download_rclone_release(std::string url, const fs::path &destination,
+                             uint64_t expected, std::stop_token stop,
+                             const Progress &progress);
 } // namespace venture::http

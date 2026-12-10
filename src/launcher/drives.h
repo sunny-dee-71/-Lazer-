@@ -1,6 +1,6 @@
 #pragma once
 // Where a new game can be installed: the games folder, the other library
-// folders, and a "Venture Games" folder on each other local drive.
+// folders, and a "Lazer Games" folder on each other local drive.
 #include "common/library/library.h"
 #include <cstdint>
 #include <string>

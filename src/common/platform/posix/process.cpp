@@ -109,7 +109,8 @@ std::optional<int> Process::poll() {
 }
 int run_tool(const fs::path &exe, const std::vector<std::string> &args,
              const std::function<void(std::string_view)> &output,
-             std::string *error, std::stop_token stop) {
+             std::string *error, std::stop_token stop,
+             const std::function<void(std::string_view)> &error_output) {
   int out[2], err[2];
   if (pipe2(out, O_CLOEXEC))
     throw std::runtime_error("Could not start " + exe.filename().string() + ".");
@@ -189,6 +190,23 @@ int run_tool(const fs::path &exe, const std::vector<std::string> &args,
         }
       } else if (error && error->size() < 64 * 1024) {
         error->append(buffer, std::size_t(n));
+        if (error_output && !stopped) {
+          try {
+            error_output({buffer, std::size_t(n)});
+          } catch (...) {
+            if (!status) kill(pid, SIGTERM);
+            finish();
+            throw;
+          }
+        }
+      } else if (error_output && !stopped) {
+        try {
+          error_output({buffer, std::size_t(n)});
+        } catch (...) {
+          if (!status) kill(pid, SIGTERM);
+          finish();
+          throw;
+        }
       }
     }
   }

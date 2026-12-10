@@ -43,7 +43,8 @@ private:
 // throws when it cannot be started.
 int run_tool(const fs::path &executable, const std::vector<std::string> &args,
              const std::function<void(std::string_view)> &output,
-             std::string *error = nullptr, std::stop_token stop = {});
+             std::string *error = nullptr, std::stop_token stop = {},
+             const std::function<void(std::string_view)> &error_output = {});
 void open_folder(const fs::path &directory);
 // Shows a file selected in the file manager (just its folder where the file
 // manager cannot select one).

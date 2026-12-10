@@ -13,6 +13,17 @@
 #include <set>
 #include <utility>
 namespace venture::library {
+bool valid_vr_source_base_uri(std::string_view uri) {
+  if (!uri.starts_with("https://") || uri.size() > 2048 ||
+      uri.find_first_of("?#") != uri.npos ||
+      std::ranges::any_of(uri, [](unsigned char c) { return c <= 0x20 || c == 0x7f; }))
+    return false;
+  const auto authority_end = uri.find('/', 8);
+  const auto authority = uri.substr(
+      8, authority_end == uri.npos ? uri.size() - 8 : authority_end - 8);
+  return !authority.empty() && authority.find('@') == authority.npos;
+}
+
 std::vector<std::string> install_problems(const fs::path &directory, const meta::Plan &plan) {
   std::vector<std::string> out;
   for (auto &f : plan.files) {
@@ -356,6 +367,8 @@ std::vector<std::string> owning_accounts(const std::vector<meta::Game> &games,
 LaunchChoice launch_choice(const meta::AccountIndex &accounts,
                            const std::vector<std::string> &owners,
                            std::string_view requested) {
+  if (requested == "local")
+    return {};
   auto usable = [&](std::string_view key) {
     auto account = accounts.find(key);
     return account && account->signed_in && !account->needs_reauth;
@@ -834,6 +847,9 @@ Settings Settings::load(const fs::path &data) {
   s.console = field(j, "launchWithConsole") == true;
   s.check_updates = field(j, "checkForUpdates") != false;
   s.dismissed_update = str(j, "dismissedUpdate");
+  if (const auto uri = str(j, "vrSourceBaseUri");
+      valid_vr_source_base_uri(uri))
+    s.vr_source_base_uri = uri;
   s.add_games_to_steam = field(j, "addGamesToSteam") != false;
   s.steam_add_new = field(j, "steamAddNew") != false;
   // Before install locations, the install dialog only asked about Steam.
@@ -848,6 +864,8 @@ Settings Settings::load(const fs::path &data) {
   if (const auto &games_display = field(j, "gameDisplay"); games_display.is_object())
     for (const auto &[id, value] : games_display.items())
       if (auto d = display_from_json(value, true); d != game_display_defaults()) s.game_display[id] = d;
+  // DLL-MODS: keep persistence validation in the feature module.
+  s.game_mods = mods::load_game_settings(j);
   if (const auto &layers = field(j, "vulkanLayers"); layers.is_array())
     for (const auto &layer : layers)
       if (layer.is_string() && !layer.get<std::string>().empty() &&
@@ -869,6 +887,8 @@ void Settings::save(const fs::path &data) const {
   if (!games.is_absolute() || !runtime.is_absolute())
     throw std::runtime_error(
         "Use absolute paths for the games folder and runtime executable.");
+  if (!valid_vr_source_base_uri(vr_source_base_uri))
+    throw std::runtime_error("Use a valid HTTPS vrSrc Base URI.");
   fs::create_directories(games);
   Json j{{"version", 1},
          {"gamesDirectory", paths::utf8(games)},
@@ -886,6 +906,7 @@ void Settings::save(const fs::path &data) const {
          {"launchWithConsole", console},
          {"checkForUpdates", check_updates},
          {"dismissedUpdate", dismissed_update},
+         {"vrSourceBaseUri", vr_source_base_uri},
          {"addGamesToSteam", add_games_to_steam},
          {"steamAddNew", steam_add_new},
          {"installAsk", install_ask},
@@ -904,6 +925,8 @@ void Settings::save(const fs::path &data) const {
   for (const auto &[id, d] : game_display)
     if (d != game_display_defaults()) games_display[id] = display_to_json(d);
   if (!games_display.empty()) j["gameDisplay"] = std::move(games_display);
+  // DLL-MODS: serialize feature-owned settings.
+  mods::save_game_settings(j, game_mods);
   if (!vulkan_layers.empty()) j["vulkanLayers"] = vulkan_layers;
   if (!libraries.empty()) {
     Json folders = Json::array();

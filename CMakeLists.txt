@@ -49,6 +49,7 @@ if(VENTURE_BUILD_RUNTIME)
 endif()
 include(cmake/ProbeCache.cmake)
 include(cmake/Dependencies.cmake)
+include(src/lazer/cmake.cmake)
 
 add_subdirectory(src/common)
 if(VENTURE_BUILD_RUNTIME OR VENTURE_BUILD_TESTS)

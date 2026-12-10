@@ -1,7 +1,9 @@
 #include <doctest/doctest.h>
 
 #include <cstring>
+#include <vector>
 
+#include "hle/vulkan/always_visible_shader.h"
 #include "hle/vulkan/internal.h"
 #include "vulkan_test_support.h"
 
@@ -164,6 +166,56 @@ TEST_CASE("Vulkan shaders of every stage drop RelaxedPrecision") {
   bad[5] = 0;  // zero word count
   CHECK(vulkan::full_precision_shaders(bad).empty());
   CHECK(vulkan::full_precision_shaders({}).empty());
+}
+
+TEST_CASE("Always-visible shader pipeline disables culling and depth rejection") {
+  constexpr auto entry_point = "main_0000625c_8bf2bac7";
+  VkPipelineShaderStageCreateInfo stage{
+      VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  stage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  stage.pName = entry_point;
+  VkPipelineDepthStencilStateCreateInfo depth{
+      VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  depth.depthTestEnable = VK_FALSE;
+  depth.depthWriteEnable = VK_TRUE;
+  depth.depthCompareOp = VK_COMPARE_OP_LESS;
+  depth.depthBoundsTestEnable = VK_TRUE;
+  VkPipelineRasterizationStateCreateInfo rasterization{
+      VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  rasterization.cullMode = VK_CULL_MODE_BACK_BIT;
+  const VkDynamicState dynamic_values[]{
+      VK_DYNAMIC_STATE_CULL_MODE_EXT, VK_DYNAMIC_STATE_LINE_WIDTH};
+  VkPipelineDynamicStateCreateInfo dynamic{
+      VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dynamic.dynamicStateCount = 2;
+  dynamic.pDynamicStates = dynamic_values;
+  VkGraphicsPipelineCreateInfo pipeline{
+      VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  pipeline.stageCount = 1;
+  pipeline.pStages = &stage;
+  pipeline.pDepthStencilState = &depth;
+  pipeline.pRasterizationState = &rasterization;
+  pipeline.pDynamicState = &dynamic;
+
+  vulkan::AlwaysVisibleShaderPipelines override(1, &pipeline);
+  const auto* adjusted = override.data(&pipeline);
+  REQUIRE(adjusted != &pipeline);
+  CHECK(adjusted->pDepthStencilState->depthTestEnable == VK_TRUE);
+  CHECK(adjusted->pDepthStencilState->depthWriteEnable == VK_TRUE);
+  CHECK(adjusted->pDepthStencilState->depthCompareOp == VK_COMPARE_OP_ALWAYS);
+  CHECK(adjusted->pDepthStencilState->depthBoundsTestEnable == VK_FALSE);
+  CHECK(adjusted->pRasterizationState->cullMode == VK_CULL_MODE_NONE);
+  CHECK(adjusted->pRasterizationState->depthBiasEnable == VK_TRUE);
+  CHECK(adjusted->pRasterizationState->depthBiasConstantFactor < 0.0f);
+  REQUIRE(adjusted->pDynamicState != nullptr);
+  REQUIRE(adjusted->pDynamicState->dynamicStateCount == 1);
+  CHECK(adjusted->pDynamicState->pDynamicStates[0] ==
+        VK_DYNAMIC_STATE_LINE_WIDTH);
+  CHECK(pipeline.pRasterizationState->cullMode == VK_CULL_MODE_BACK_BIT);
+
+  stage.pName = "other_fragment_entry";
+  vulkan::AlwaysVisibleShaderPipelines no_match(1, &pipeline);
+  CHECK(no_match.data(&pipeline) == &pipeline);
 }
 
 TEST_CASE("Vulkan storage images follow the view format without invalid duplicate types") {

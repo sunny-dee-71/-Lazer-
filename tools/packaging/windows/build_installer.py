@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Turn a Windows release layout into Venture-windows64.zip and -setup.exe.
+"""Turn a Windows release layout into Lazer-windows64.zip and -setup.exe.
 
 The layout is the directory tools/package_release.py writes on Windows
-(dist/Venture-win64): its release-files.json manifest is verified first and
-is the only source of the file list. The zip extracts to a Venture folder;
+(dist/Lazer-win64): its release-files.json manifest is verified first and
+is the only source of the file list. The zip extracts to a Lazer folder;
 the installer is built with NSIS (makensis runs on Windows and Linux).
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 NSI = HERE / "venture.nsi"
 MANIFEST = "release-files.json"
-REQUIRED = ("venture.exe", "venture-runtime.exe")
+REQUIRED = ("lazer.exe", "venture-runtime.exe")
 
 
 def project_version():
@@ -64,7 +64,7 @@ def load_layout(layout):
     return sorted(files) + [MANIFEST]
 
 
-def write_zip(layout, names, target, folder="Venture"):
+def write_zip(layout, names, target, folder="Lazer"):
     """Deterministic zip (sorted entries, fixed metadata) extracting to folder/."""
     epoch = os.environ.get("SOURCE_DATE_EPOCH")
     temporary = target.with_name(target.name + ".partial")
@@ -116,7 +116,10 @@ def nsis_lists(layout, names, directory):
 
 def find_makensis(explicit=None):
     candidates = [explicit] if explicit else [
-        str(ROOT / ".deps/nsis/makensis.exe"), shutil.which("makensis"), shutil.which("makensis.exe")]
+        str(ROOT / ".deps/nsis/makensis.exe"),
+        *(str(Path(directory) / "NSIS/makensis.exe") for directory in
+          (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")) if directory),
+        shutil.which("makensis"), shutil.which("makensis.exe")]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             return Path(candidate)
@@ -131,7 +134,7 @@ def build_installer(layout, names, target, version, makensis, icon=None):
     share = makensis.resolve().parent.parent / "share/nsis"
     if "NSISDIR" not in environment and (share / "Stubs").is_dir():
         environment["NSISDIR"] = str(share)
-    with tempfile.TemporaryDirectory(prefix="venture-nsis-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="lazer-nsis-") as temporary:
         install, removal = nsis_lists(layout, names, Path(temporary))
         partial = target.with_name(target.name + ".partial")
         defines = {"VERSION": version, "VERSION_QUAD": quad, "OUTFILE": str(partial),
@@ -153,9 +156,9 @@ def release_layout_tools():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--layout", type=Path, default=ROOT / "dist/Venture-win64", help="Windows release layout")
+    parser.add_argument("--layout", type=Path, default=ROOT / "dist/Lazer-win64", help="Windows release layout")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
-    parser.add_argument("--name", default="Venture-windows64", help="output base name (keep 'windows' in it)")
+    parser.add_argument("--name", default="Lazer-windows64", help="output base name (keep 'windows' in it)")
     parser.add_argument("--version", default=None, help="defaults to the CMake project version")
     parser.add_argument("--makensis", help="makensis executable (default: .deps/nsis or PATH)")
     parser.add_argument("--icon", help="optional .ico for the installer and uninstaller")

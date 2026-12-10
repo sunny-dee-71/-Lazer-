@@ -1,5 +1,5 @@
 // The application icon: the logo (assets/venture.svg) on a rounded dark tile, so it reads
-// on light and dark taskbars. Shared by the window icon and the build tool that writes venture.exe's icon.
+// on light and dark taskbars. Shared by the window icon and Windows icon generator.
 #pragma once
 #include <string>
 #include <string_view>

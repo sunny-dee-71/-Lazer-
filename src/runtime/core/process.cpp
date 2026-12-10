@@ -13,6 +13,7 @@
 #include "common/paths.h"
 #include "common/file_ops.h"
 #include "common/saves_migration.h"
+#include "common/library/library.h"
 #include <nlohmann/json.hpp>
 #include <miniz.h>
 #include <algorithm>
@@ -186,7 +187,12 @@ void configure_game(const std::filesystem::path& install,
     }
     obb_names.push_back(paths::utf8(name));
   }
-  sync_obb_view(std::filesystem::absolute(install), config.obb_dir, obb_names, mods_dir(base, config.package));
+  const auto settings = library::Settings::load(base);  // DLL-MODS: hook
+  sync_obb_view(
+      std::filesystem::absolute(install), config.obb_dir, obb_names,
+      mods::obb_mods_enabled(settings.game_mods, config.package)
+          ? mods_dir(base, config.package)
+          : fs::path{});
   config.expansion_files = std::move(obb_names);
   config.properties = {{"ro.build.version.sdk", std::to_string(config.sdk_level)}, {"ro.product.cpu.abi", config.abi},
       {"ro.product.cpu.abilist", config.abi}};

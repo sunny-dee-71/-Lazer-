@@ -29,6 +29,9 @@ TEST_CASE("LaunchOtherApp stays bound to its originating account after account s
   CHECK(library::launch_choice(idx, {idx.active}, caller).account_key == caller);
   idx.accounts[0].signed_in = false;
   CHECK(library::launch_choice(idx, {caller}, caller).status == library::LaunchStatus::reconnect);
+  const auto local = library::launch_choice(idx, {idx.active}, "local");
+  CHECK(local.status == library::LaunchStatus::ready);
+  CHECK(local.account_key.empty());
 }
 
 #ifdef _WIN32

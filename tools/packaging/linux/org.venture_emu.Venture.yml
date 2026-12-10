@@ -28,10 +28,10 @@ finish-args:
   - --filesystem=xdg-download:ro
   - --talk-name=org.freedesktop.secrets
 modules:
-  - name: venture
+  - name: lazer
     buildsystem: simple
     build-commands:
-      - cp -a venture /app/venture
+      - cp -a lazer /app/lazer
       - install -Dm755 venture-flatpak.sh /app/bin/venture-flatpak.sh
       - cp -a share /app/share
     sources:

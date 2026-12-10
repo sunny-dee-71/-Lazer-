@@ -41,6 +41,7 @@ add_library(venture_vulkan STATIC
   ${vk_generated}/vk_commands.inc ${vk_generated}/vk_structs.inc ${vk_generated}/vk_members.inc
   ${vk_generated}/vk_borrow_traits.inc ${vk_generated}/vk_borrow_members.inc
   ${vk_generated}/vk_plain_members.inc ${vk_generated}/vk_plain_borrow.inc ${vk_generated}/vk_structure_extensions.inc)
+target_sources(venture_vulkan PRIVATE ${LAZER_VULKAN_SOURCES})
 target_include_directories(venture_vulkan PUBLIC ${PROJECT_SOURCE_DIR}/src/runtime
   ${venture_vulkan_headers_SOURCE_DIR}/include ${vk_generated})
 target_link_libraries(venture_vulkan PUBLIC venture_common venture_runtime venture_gfx venture_android)

@@ -12,6 +12,7 @@
 #include <charconv>
 #include "core/linker_runtime.h"
 #include "core/process_runtime.h"
+#include "core/mod_loader.h"
 #include "core/thread_runtime.h"
 #include "core/libc_lifecycle.h"
 #include "core/elf.h"
@@ -466,6 +467,7 @@ int main(int argc, char** argv) {
     venture::initialize_diagnostic_trace();
     venture::configure_game(game, package,
                        account_key.empty() ? "local" : account_key);
+    venture::GameModsLifetime game_mods;  // DLL-MODS: hook
     venture::AddressSpace::get().initialize(venture::process_config().isa());
     venture::log::info("launch", "Validating cached {} libraries", venture::process_config().abi);
     auto libraries = venture::extract_native_libraries();

@@ -12,11 +12,15 @@ fs::path data_dir() {
   constexpr auto legacy_env = "QUESTPORT_DATA_DIR"; // rebrand: legacy override
   if (auto p = std::getenv(legacy_env); p && *p) return fs::path(p);
   static const fs::path directory = [] {
-    constexpr auto legacy_name = "questport"; // rebrand: legacy default directory
+    constexpr auto previous_name = "venture";
+    constexpr auto legacy_name = "questport";
     if (auto p = std::getenv("XDG_DATA_HOME"); p && fs::path(p).is_absolute())
-      return migrate_data_dir(fs::path(p) / "venture", fs::path(p) / legacy_name);
+      return migrate_data_dir(fs::path(p) / "lazer", fs::path(p) / previous_name,
+                              fs::path(p) / legacy_name);
     if (auto p = std::getenv("HOME"))
-      return migrate_data_dir(fs::path(p) / ".local/share/venture", fs::path(p) / ".local/share" / legacy_name);
+      return migrate_data_dir(fs::path(p) / ".local/share/lazer",
+                              fs::path(p) / ".local/share" / previous_name,
+                              fs::path(p) / ".local/share" / legacy_name);
     throw std::runtime_error(
         "Set XDG_DATA_HOME or HOME to locate application data.");
   }();

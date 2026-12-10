@@ -1,4 +1,4 @@
-// The Venture logo (assets/venture.svg, embedded at build time) rasterized
+// The Lazer logo (assets/venture.svg, embedded at build time) rasterized
 // on demand for the window icon and the sidebar brand, the white Steam glyph
 // (assets/steam.svg) beside the launcher's Steam choices and the white Discord
 // glyph (assets/discord.svg) on the Discord button.

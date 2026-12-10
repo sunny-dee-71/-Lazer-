@@ -56,8 +56,8 @@ fs::path data_dir() {
       throw std::runtime_error("Windows could not locate Local AppData.");
     fs::path base(folder);
     CoTaskMemFree(folder);
-    constexpr auto legacy_name = L"QuestPort"; // rebrand: legacy default directory
-    return migrate_data_dir(base / L"Venture", base / legacy_name);
+    return migrate_data_dir(base / L"Lazer", base / L"Venture",
+                            base / L"QuestPort");
   }();
   return directory;
 }

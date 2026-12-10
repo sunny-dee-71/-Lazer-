@@ -34,4 +34,19 @@ std::string Sha256::finish() {
   }
   return hex;
 }
+std::string md5(std::string_view input) {
+  std::array<unsigned char, 16> bytes{};
+  unsigned size = 0;
+  if (EVP_Digest(input.data(), input.size(), bytes.data(), &size, EVP_md5(),
+                 nullptr) != 1 ||
+      size != bytes.size())
+    throw std::runtime_error("cannot calculate MD5 hash");
+  std::string hex;
+  hex.reserve(32);
+  for (auto byte : bytes) {
+    hex += "0123456789abcdef"[byte >> 4];
+    hex += "0123456789abcdef"[byte & 15];
+  }
+  return hex;
+}
 } // namespace venture::digest

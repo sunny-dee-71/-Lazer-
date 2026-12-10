@@ -8,14 +8,24 @@
 #include "common/meta/accounts.h"
 #include "common/saves_migration.h"
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <fstream>
 namespace venture::download {
 namespace {
 bool valid_source(std::string_view source) {
-  return source.starts_with("path:") ? source.size() > 5
-         : source.starts_with("adb:") ? source.size() > 4 && source.size() < 260
-                                      : false;
+  if (source.starts_with("path:"))
+    return source.size() > 5;
+  if (source.starts_with("adb:"))
+    return source.size() > 4 && source.size() < 260;
+  if (source.starts_with("vrsrc:")) {
+    auto hash = source.substr(6);
+    return hash.size() == 32 &&
+           std::ranges::all_of(hash, [](unsigned char c) {
+             return std::isxdigit(c) != 0;
+           });
+  }
+  return false;
 }
 bool same(const Job &a, const Job &b) {
   return a.app_id == b.app_id && a.account == b.account &&
@@ -540,12 +550,25 @@ void Manager::run(std::stop_token shutdown) {
         signed_in.emplace(std::move(token), stop, services_.query,
                           services_.read);
       if (!e->job.source.empty()) {
+        if (e->job.source.starts_with("vrsrc:")) {
+          {
+            std::lock_guard lock(mutex_);
+            e->job.state = State::downloading;
+            e->job.file = "Game archive";
+            e->job.done = 0;
+            e->job.total = 100;
+            e->job.importing = false;
+          }
+          wake_();
+        }
+        const bool vr_source = e->job.source.starts_with("vrsrc:");
         const auto total =
             run_import(*e, signed_in ? &*signed_in : nullptr, stop);
         {
           std::lock_guard lock(mutex_);
           e->job.state = State::complete;
-          e->job.done = total;
+          e->job.done = vr_source ? 100 : total;
+          e->job.total = vr_source ? 100 : total;
           e->job.bytes_per_second = 0;
           e->job.importing = false;
           save_locked();
@@ -894,11 +917,29 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
     account = e.job.account;
     app_id = e.job.app_id;
   }
-  auto source =
-      services_.open_source
-          ? services_.open_source(spec, package, stop)
-          : import::reopen(spec, package,
-                           android::adb::locate().value_or(fs::path{}), stop);
+  const bool vr_source = spec.starts_with("vrsrc:");
+  Services::Progress archive_progress = [this, &e, vr_source](double fraction) {
+    if (!vr_source)
+      return;
+    fraction = std::clamp(fraction, 0.0, 1.0);
+    {
+      std::lock_guard lock(mutex_);
+      e.job.total = 100;
+      e.job.done = static_cast<uint64_t>(fraction * 90.0);
+      e.job.file = fraction >= 1.0 ? "Preparing game files" : "Game archive";
+      e.job.bytes_per_second = 0;
+      e.job.importing = false;
+    }
+    wake_();
+  };
+  auto source = services_.open_source_with_progress
+                    ? services_.open_source_with_progress(
+                          spec, package, stop, archive_progress)
+                : services_.open_source
+                    ? services_.open_source(spec, package, stop)
+                    : import::reopen(
+                          spec, package,
+                          android::adb::locate().value_or(fs::path{}), stop);
   if (!source || source->manifest.package != package)
     throw std::runtime_error("The import source no longer holds this game.");
   // The source's files install as they are. When a signed-in account owns
@@ -924,6 +965,8 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
   }
   auto imported = catalog ? import::plan(*catalog, *source)
                           : import::local_plan(*source, digits(app_id, 5) ? app_id : "");
+  if (vr_source)
+    imported.plan.vr_source_hash = std::string(spec.substr(6));
   auto &plan = imported.plan;
   const auto dir = paths::game_dir(root, plan.package, plan.version_code);
   fs::create_directories(dir);
@@ -1000,18 +1043,36 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
   paths::atomic_write(dir / "plan.json", plan.json().dump(2));
   {
     std::lock_guard lock(mutex_);
-    e.job.total = total;
-    e.job.done = 0;
+    e.job.total = vr_source ? 100 : total;
+    e.job.done = vr_source ? 90 : 0;
     e.job.state = State::downloading;
+    if (vr_source) {
+      e.job.file = "Importing files";
+      e.job.importing = true;
+      e.job.bytes_per_second = 0;
+    }
   }
   wake_();
   uint64_t finished = 0;
+  auto report_vr_import = [&] {
+    if (!vr_source)
+      return;
+    {
+      std::lock_guard lock(mutex_);
+      const auto fraction =
+          total ? std::min(1.0, double(finished) / double(total)) : 1.0;
+      e.job.total = 100;
+      e.job.done = 90 + static_cast<uint64_t>(fraction * 10.0);
+    }
+    wake_();
+  };
   for (auto &step : imported.steps) {
     if (stop.stop_requested())
       throw std::runtime_error("Transfer paused.");
     const auto target = target_of(step.file);
     if (present(step.file)) {
       finished += step.file.size;
+      report_vr_import();
       continue;
     }
     {
@@ -1024,9 +1085,19 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
       auto now = std::chrono::steady_clock::now();
       {
         std::lock_guard lock(mutex_);
-        e.job.done = finished + done;
+        if (vr_source) {
+          const auto fraction = total
+                                    ? std::min(1.0, double(finished + done) /
+                                                       double(total))
+                                    : 1.0;
+          e.job.total = 100;
+          e.job.done = 90 + static_cast<uint64_t>(fraction * 10.0);
+        } else {
+          e.job.done = finished + done;
+        }
         auto seconds = std::chrono::duration<double>(now - start).count();
-        e.job.bytes_per_second = seconds > 0.2 ? double(done) / seconds : 0;
+        e.job.bytes_per_second =
+            vr_source ? 0 : seconds > 0.2 ? double(done) / seconds : 0;
       }
       if (now - last > std::chrono::milliseconds(100)) {
         last = now;
@@ -1059,6 +1130,7 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
     if (!present(step.file))
       throw std::runtime_error(step.file.name + " did not pass the size check.");
     finished += step.file.size;
+    report_vr_import();
   }
   if (!saves.empty()) {
     // Staged beside the target and published whole, so an interrupted
@@ -1076,10 +1148,27 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
         e.job.file = file.name;
         e.job.importing = true;
       }
+      auto last_progress = std::chrono::steady_clock::now();
       try {
         copy(*source, file, target, stop, [&](uint64_t done) {
-          std::lock_guard lock(mutex_);
-          e.job.done = finished + done;
+          const auto now = std::chrono::steady_clock::now();
+          {
+            std::lock_guard lock(mutex_);
+            if (vr_source) {
+              const auto fraction =
+                  total ? std::min(1.0, double(finished + done) /
+                                            double(total))
+                        : 1.0;
+              e.job.done = 90 + static_cast<uint64_t>(fraction * 10.0);
+            } else {
+              e.job.done = finished + done;
+            }
+          }
+          if (vr_source &&
+              now - last_progress > std::chrono::milliseconds(100)) {
+            last_progress = now;
+            wake_();
+          }
         }, false);
       } catch (const std::exception &error) {
         if (stop.stop_requested()) throw;
@@ -1091,6 +1180,7 @@ uint64_t Manager::run_import(Entry &e, meta::Store *store, std::stop_token stop)
         log::warn("downloads", "Skipped the save {} of {}: {}", file.name, package, error.what());
       }
       finished += file.size;
+      report_vr_import();
       wake_();
     }
     if (stop.stop_requested())

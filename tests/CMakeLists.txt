@@ -16,12 +16,15 @@ add_executable(venture_tests
   debug_report_test.cpp
   environment_test.cpp
   log_test.cpp
+  rclone_test.cpp
   dlc_test.cpp
   import_test.cpp
   accounts_test.cpp
   launcher_accounts_test.cpp
   versions_test.cpp
   launcher_settings_test.cpp
+  # DLL-MODS: hook
+  mods_test.cpp
   launcher_text_test.cpp
 
   ${PROJECT_SOURCE_DIR}/src/launcher/ui/rich_text_parse.cpp
@@ -51,7 +54,9 @@ if(TARGET venture_i18n)
 endif()
 if(VENTURE_BUILD_LAUNCHER)
   # Store links of imported APKs, with the shipped package -> app id pairs.
-  target_sources(venture_tests PRIVATE store_link_test.cpp ${PROJECT_SOURCE_DIR}/src/launcher/store_link.cpp)
+  target_sources(venture_tests PRIVATE store_link_test.cpp vr_source_test.cpp
+    ${PROJECT_SOURCE_DIR}/src/launcher/store_link.cpp
+    ${PROJECT_SOURCE_DIR}/src/lazer/launcher/vr_source.cpp)
   target_include_directories(venture_tests PRIVATE ${PROJECT_BINARY_DIR}/src/launcher/generated)
   target_compile_definitions(venture_tests PRIVATE VENTURE_TEST_STEAM_ART)
   foreach(format png webp)
@@ -129,7 +134,8 @@ target_sources(venture_tests PRIVATE runtime/loader_lifecycle_test.cpp)
 # Every source partition runs once; supervisor deadlines overlap in isolated roots.
 set(venture_test_partitions venture_tests)
 set(venture_test_split_filters)
-foreach(source core_restart core_thread_failure core_heap_exec jit_cache vulkan vulkan_texture vulkan_fastpath)
+# DLL-MODS: hook
+foreach(source core_restart core_thread_failure core_heap_exec jit_cache vulkan vulkan_texture vulkan_fastpath mods)
   set(filter "*${source}_test.cpp")
   add_test(NAME venture_tests_${source} COMMAND venture_tests "--source-file=${filter}" --duration=true)
   list(APPEND venture_test_partitions venture_tests_${source})
@@ -658,8 +664,11 @@ if(TARGET venture_android)
 endif()
 
 target_sources(venture_tests PRIVATE runtime/ovrplatform_test.cpp runtime/ovrplatform_http_test.cpp
-  runtime/ovrplatform_presence_test.cpp runtime/assetfile_test.cpp runtime/horizon_test.cpp)
+  runtime/ovrplatform_presence_test.cpp runtime/assetfile_test.cpp runtime/horizon_test.cpp
+  runtime/dev_provider_test.cpp)
 target_link_libraries(venture_tests PRIVATE venture_ovrplatform)
+add_test(NAME dev_provider COMMAND venture_tests "--source-file=*dev_provider_test.cpp"
+  --duration=true)
 
 target_compile_definitions(venture_tests PRIVATE VENTURE_OVR_PLAN_FIXTURE="${CMAKE_CURRENT_BINARY_DIR}/ovrplatform-plan-test.json")
 if(WIN32)

@@ -13,7 +13,7 @@
 namespace venture::launcher::update {
 Method method() {
 #ifdef _WIN32
-  // The installer leaves its uninstaller beside venture.exe; a zip copy has none.
+  // The installer leaves its uninstaller beside lazer.exe; a zip copy has none.
   std::error_code ec;
   if (fs::exists(paths::executable().parent_path() / "uninstall.exe", ec)) return Method::installer;
 #else
@@ -43,10 +43,10 @@ std::string lower(std::string text) {
 std::optional<Asset> pick(const Json &release, Method method) {
   switch (method) {
     case Method::installer:
-      return find(release, [](std::string_view n) { return n == "Venture-windows64-setup.exe"; });
+      return find(release, [](std::string_view n) { return n == "Lazer-windows64-setup.exe"; });
     case Method::appimage:
       return find(release, [](std::string_view n) {
-        return n.starts_with("Venture-") && n.ends_with("-linux-x86_64.AppImage");
+        return n.starts_with("Lazer-") && n.ends_with("-linux-x86_64.AppImage");
       });
     case Method::page:
       break;
@@ -90,11 +90,11 @@ fs::path fetch(const Asset &file, const Asset &sums, const fs::path &folder, std
 }
 void apply(Method method, const fs::path &file) {
   if (method == Method::installer) {
-    // The installer's own pages reinstall over this copy and can start Venture again.
+    // The installer's own pages reinstall over this copy and can start Lazer again.
     start_detached(file, {});
     return;
   }
-  if (method != Method::appimage) throw std::runtime_error("This copy of Venture updates from the release page.");
+  if (method != Method::appimage) throw std::runtime_error("This copy of Lazer updates from the release page.");
   const auto *image = environment::getenv("APPIMAGE");
   if (!image || !*image) throw std::runtime_error("Could not find this AppImage.");
   const fs::path target = paths::from_utf8(image);

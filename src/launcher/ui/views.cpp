@@ -5,6 +5,7 @@
 #include "launcher/ui/rich_text.h"
 #include "launcher/ui/style.h"
 #include "launcher/ui/text_scripts.h"
+#include "launcher/ui/vr_source_view.h"
 #include "launcher/window_style.h"
 #include "common/controls.h"
 #include "common/environment.h"
@@ -288,6 +289,10 @@ void App::art(std::string_view id, ImVec2 size, float rounding, float zoom, ImDr
   ImVec2 q{std::round(p.x + size.x), std::round(p.y + size.y)};
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float want = (q.x - p.x) * (1 + zoom);
+  if (ImGui::IsRectVisible(p, q)) {
+    const meta::Game artwork{.id = std::string(id)};
+    textures_->request(artwork, !options_.offline, store_id_of(id));
+  }
   if (SDL_Texture* texture = textures_->get(id, want)) {
     float w = 0, h = 0;
     SDL_GetTextureSize(texture, &w, &h);
@@ -353,7 +358,7 @@ void App::draw() {
   ImGui::SetNextWindowPos(vp->WorkPos);
   ImGui::SetNextWindowSize(vp->WorkSize);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
-  ImGui::Begin("Venture shell", nullptr,
+  ImGui::Begin("Lazer shell", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                    ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollWithMouse);
   ImGui::PopStyleVar();
@@ -393,6 +398,36 @@ void App::draw() {
       case 3: draw_account(); break;
       case 4: draw_import(); break;
       case 5: draw_controls(); break;
+      case 6:
+        vr_source_view_->draw(
+            *textures_,
+            [this](const vr_source::Game& game) {
+              action([&] { install_vr_source(game.package); });
+            },
+            [this](const vr_source::Game& game) {
+              VrSourceInstallStatus status;
+              const auto *install = installed_package(game.package);
+              if (!install)
+                return status;
+              status.installed = install->complete;
+              status.tracked = !install->plan.vr_source_hash.empty();
+              status.version = install->plan.version;
+              status.update_available =
+                  status.installed && update_available(install->id());
+              const auto active = running_.find(install->id());
+              status.running =
+                  active != running_.end() && active->second.process.active();
+              for (const auto& job : downloads_->snapshot())
+                if (job.package == game.package &&
+                    (job.state == download::State::queued ||
+                     job.state == download::State::checking ||
+                     job.state == download::State::downloading)) {
+                  status.busy = true;
+                  break;
+                }
+              return status;
+            });
+        break;
     }
   draw_uninstall();
   draw_texture_warning();
@@ -406,6 +441,7 @@ void App::draw() {
   draw_remove_account();
   draw_install_ask();
   draw_import_ask();
+  rclone_setup_.draw();
   ImGui::EndChild();
   ImGui::End();
   draw_toast();
@@ -529,7 +565,7 @@ void App::draw_sidebar() {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   float win_h = ImGui::GetWindowHeight();
 
-  // Brand: the Venture logo and wordmark, on the page header's center line.
+  // Brand: the Lazer logo and wordmark, on the page header's center line.
   {
     ImVec2 row = ImGui::GetCursorScreenPos();
     float m = std::round(s(52));
@@ -537,7 +573,7 @@ void App::draw_sidebar() {
     if (SDL_Texture* mark = logo(int(m)))
       draw_image(dl, ImTextureID(reinterpret_cast<uintptr_t>(mark)), p, {p.x + m, p.y + m});
     draw_text(dl, fonts().semibold, 22, {std::round(p.x + m + s(14)), text_y(fonts().semibold, 22, row.y, s(kHeaderHeight))},
-              color::text, "Venture");
+              color::text, "Lazer");
     ImGui::Dummy({0, s(kHeaderHeight)});
   }
   gap(kAfterHeader + 4);
@@ -557,6 +593,7 @@ void App::draw_sidebar() {
   // i18n: Sidebar pages.
   const Nav nav[] = {{tr("Library"), icons::library, 0},
                      {tr("Downloads"), icons::download, 1},
+                     {tr("Download from vrSrc"), icons::globe, 6},
                      {tr("Import"), icons::package, 4},
                      {tr("Controls"), icons::game, 5},
                      {tr("Settings"), icons::settings, 2}};
@@ -811,7 +848,9 @@ void App::draw_library() {
     // An installed game with a newer build: a badge across from the hide button
     // that updates it, the status line, and Update in the right-click menu.
     const bool update = local && !downloading && update_available(g.id);
-    const bool can_update = update && !running && session_ && !options_.offline;
+    const bool source_update = local && !local->plan.vr_source_hash.empty();
+    const bool can_update = update && !running && !options_.offline &&
+                            (source_update || session_);
 
     // Art tile: lifts on hover with the white focus ring Horizon uses.
     float lift = std::round(s(3) * t);
@@ -871,7 +910,12 @@ void App::draw_library() {
       }
       if (clicked && over) {
         clicked = false;
-        action([&] { install_for_owner(g); });
+        action([&] {
+          if (source_update)
+            install_vr_source(local->plan.package);
+          else
+            install_for_owner(g);
+        });
       }
     }
     if (t > 0.01f) {
@@ -932,7 +976,12 @@ void App::draw_library() {
     ImGui::SetNextWindowPos(card_menu_at_, ImGuiCond_Appearing);
     if (begin_menu("card-menu")) {
       if (update && menu_item("Update", icons::update, false, can_update))
-        action([&] { install_for_owner(g); });
+        action([&] {
+          if (source_update)
+            install_vr_source(local->plan.package);
+          else
+            install_for_owner(g);
+        });
       if (is_hidden ? menu_item(tr("Unhide"), icons::view) : menu_item(tr("Hide from library"), icons::hide))
         action([&] { set_hidden(g.id, !is_hidden); });
       end_menu();
@@ -954,9 +1003,10 @@ void App::draw_details() { draw_game_page(); }
 // transferred size and speed under it. Paused progress is drawn muted.
 void App::download_progress(const download::Job& job, float width) {
   using download::State;
+  const bool vr_source = job.source.starts_with("vrsrc:");
   bool active = job.state == State::queued || job.state == State::checking || job.state == State::downloading;
   bool measured = job.total && job.state != State::queued && job.state != State::checking;
-  float frac = job.total ? float(double(job.done) / double(job.total)) : 0.f;
+  float frac = job.total ? std::clamp(float(double(job.done) / double(job.total)), 0.f, 1.f) : 0.f;
   float shown = anim(ImGui::GetID(("progress-" + job.app_id).c_str()), frac, 6.f);
   ImDrawList* dl = ImGui::GetWindowDrawList();
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -994,8 +1044,12 @@ void App::download_progress(const download::Job& job, float width) {
     y += s(8);
     float h = s(18);
     float top = text_y(fonts().regular, kSmall, y, h);
-    draw_text(dl, fonts().regular, kSmall, {p.x, top}, color::text3, bytes(job.done) + " of " + bytes(job.total));
-    if (job.state == State::downloading && job.bytes_per_second > 0) {
+    const std::string detail =
+        vr_source ? (job.done < 90 ? "Downloading game archive"
+                                   : "Importing to library")
+                  : bytes(job.done) + " of " + bytes(job.total);
+    draw_text(dl, fonts().regular, kSmall, {p.x, top}, color::text3, detail);
+    if (!vr_source && job.state == State::downloading && job.bytes_per_second > 0) {
       std::string speed = bytes(uint64_t(job.bytes_per_second)) + "/s";
       draw_text(dl, fonts().regular, kSmall, {std::round(right - measure(fonts().regular, kSmall, speed).x), top},
                 color::text3, speed);
@@ -1023,6 +1077,7 @@ void App::draw_game_page() {
   const auto* partial = installed(g.id, false);
   auto detail = details_.find(g.id);
   bool update = update_available(g.id);
+  const bool source_update = local && !local->plan.vr_source_hash.empty();
   // --smoke-view running shows a running game's page for screenshots.
   bool running = (running_.contains(g.id) && running_[g.id].process.active()) || options_.smoke_view == "running";
   auto job = download::base_job(downloads_->snapshot(), g.id);
@@ -1123,11 +1178,12 @@ void App::draw_game_page() {
     }
     gap(14);
 
-    // Primary action, full width like the store's price button. Play and
-    // Install act for the owning account (see draw_owner).
+    // Primary action, full width like the store's price button. Play uses its
+    // selected account; store installs use the owning account (see draw_owner).
     auto owners = game_owners(g.id);
     std::string owner = owner_for(g.id);
     bool active_owns = std::ranges::find(owners, account_key_) != owners.end();
+    const bool imported = local && local->plan.local;
     // Files and the overflow menu sit beside the primary button (not mid-download);
     // the menu is there for every game, as it can hide the game from the library.
     bool tools = partial && !downloading;
@@ -1167,8 +1223,15 @@ void App::draw_game_page() {
       draw_tools();
       if (update) {
         gap(8);
-        if (button("Update", icons::update, Tone::secondary, {inner, s(42)}, session_ && !options_.offline && !downloading))
-          action([&] { install(g); });
+        if (button("Update", icons::update, Tone::secondary, {inner, s(42)},
+                   !options_.offline && !downloading &&
+                       (source_update || session_.has_value())))
+          action([&] {
+            if (source_update)
+              install_vr_source(local->plan.package);
+            else
+              install(g);
+          });
       }
     } else if (downloading) {
       download_progress(*job, inner);
@@ -1207,11 +1270,10 @@ void App::draw_game_page() {
         text(fonts().regular, kSmall, color::text3, "Sign in to Meta to install this game.", false);
       }
     }
-    // The owning account (when it is not simply the active one) and the mods
-    // folder, at the bottom of a card as tall as the cover beside it.
-    bool owner_row = owners.size() > 1 || (!owners.empty() && !active_owns);
+    // The owning account, when it is not simply the active one.
+    bool owner_row = local || owners.size() > 1 || (!owners.empty() && !active_owns);
     const float bottom = card_top + media_h - s(24);
-    if (owner_row || tools) {
+    if (owner_row) {
       auto* storage = ImGui::GetStateStorage();
       const ImGuiID rows_id = ImGui::GetID("info-rows");
       const float rows_h = storage->GetFloat(rows_id, 0);
@@ -1221,16 +1283,13 @@ void App::draw_game_page() {
       ImGui::SetCursorScreenPos(at);
       // The account picker and Open folder share one width and height.
       float control_w = button_width("Open folder", icons::folder);
-      if (const AccountView* a = owner_row ? account(owner_for(g.id)) : nullptr)
+      const auto selected_key = launch_choice(g.id, play_key(g.id)).account_key;
+      if (const AccountView* a = owner_row ? account(selected_key) : nullptr)
         control_w = std::max(control_w, std::min(s(220), s(70) + measure(fonts().semibold, kSmall, account_name(*a)).x));
       ImGui::BeginGroup();
       if (owner_row) {
         divider();
-        draw_owner(g, local != nullptr, control_w);
-      }
-      if (tools) {
-        divider();
-        draw_mods(partial->directory, partial->plan.package, control_w);
+        draw_owner(g, local != nullptr, imported, control_w);
       }
       ImGui::EndGroup();
       // The rows round their own positions, so their height can differ by a pixel
@@ -1373,6 +1432,8 @@ void App::draw_game_page() {
   if (has_settings) {
     tab_items.push_back("Controls");
     tab_items.push_back("Settings");
+    // MODULES-TAB: register the isolated Mods page.
+    tab_items.push_back("Mods");
   }
   // --smoke-view game-controls* and game-settings* keep those tabs open for
   // screenshots (by name: the Add-ons tab can come and go while it is checked).
@@ -1399,6 +1460,10 @@ void App::draw_game_page() {
     draw_game_controls(g, std::min(body_w, s(1180)));
   else if (tab == "Settings")
     draw_game_settings(g, std::min(body_w, s(kPageWidth)));
+  // MODULES-TAB: route the page to the feature-folder implementation.
+  else if (tab == "Mods" && partial)
+    draw_mods(partial->directory, g.id, partial->plan.package,
+              std::min(body_w, s(kPageWidth)));
   else if (game_tab_ == 1 && has_addons)
     draw_addons(g, std::min(body_w, s(980)));
   else
@@ -1409,7 +1474,7 @@ void App::draw_game_page() {
 
 const App::ModsSummary& App::mods_summary(const std::string& package, const fs::path& install) {
   auto& m = mods_[package];
-  const double now = ImGui::GetTime();
+  const double now = static_cast<double>(SDL_GetTicks()) / 1000.0;
   if (m.checked >= 0 && now - m.checked < 2) return m;
   m = {.checked = now};
   std::error_code ec;
@@ -1425,34 +1490,6 @@ const App::ModsSummary& App::mods_summary(const std::string& package, const fs::
     }
   }
   return m;
-}
-
-// The mods folder on the game page: its same-named files replace the installed
-// expansion files at launch. A status shows what is in use or ignored.
-void App::draw_mods(const fs::path& install, const std::string& package, float bw) {
-  const auto& m = mods_summary(package, install);
-  std::string status;
-  if (m.active) status = std::format("{} in use", m.active);
-  if (m.unused) status += std::format("{}{} unused", status.empty() ? "" : "  \xC2\xB7  ", m.unused);
-  const ImU32 tone = m.unused ? color::warning : color::positive;
-  const auto tip = (m.active == 1 ? "In use: " + m.name + "\n\n" : std::string()) +
-                   "Files here replace the game's OBB files of the same name, for example main.<version>." + package +
-                   ".obb. Files under any other name are unused. Delete a file to go back to the original.";
-  float sw = status.empty() ? 0 : std::round(measure(fonts().regular, kSmall, status).x + s(14));
-  setting_row("Mods", tip, sw + bw, s(38), [&] {
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    if (sw)
-      draw_text(ImGui::GetWindowDrawList(), fonts().regular, kSmall,
-                {p.x, text_y(fonts().regular, kSmall, p.y, s(38))}, tone, status);
-    ImGui::SetCursorScreenPos({p.x + sw, p.y});
-    if (button("Open folder##mods", icons::folder, Tone::secondary, {bw, s(38)}))
-      action([&] {
-        auto folder = mods_dir(data_, package);
-        fs::create_directories(folder);
-        open_folder(folder);
-        mods_.erase(package);
-      });
-  });
 }
 
 // Description plus the store's "Additional details" list.
@@ -1472,6 +1509,8 @@ void App::draw_about(const meta::Game& g, float width) {
   gap(10);
   std::vector<std::pair<std::string, std::string>> rows;
   if (!g.publisher.empty()) rows.emplace_back("Publisher", g.publisher);
+  const std::string& package = local && !local->plan.package.empty() ? local->plan.package : g.package;
+  if (!package.empty()) rows.emplace_back("Package name", package);
   if (local) {
     rows.emplace_back("Installed version", local->plan.version.empty() ? "Unknown" : local->plan.version);
     rows.emplace_back("Size on disk", bytes(local->bytes));
@@ -1521,16 +1560,31 @@ void App::draw_about(const meta::Game& g, float width) {
   ImGui::EndGroup();
 }
 
-// "Playing as" / "Owned by" pill. With several owning accounts it opens a
-// picker; the choice applies to this game only.
-void App::draw_owner(const meta::Game& g, bool installed, float w) {
+// "Playing as" / "Owned by" pill. It opens a per-game account picker when
+// multiple choices apply.
+void App::draw_owner(const meta::Game& g, bool installed, bool imported, float w) {
   auto owners = game_owners(g.id);
-  std::string key = owner_for(g.id);
-  const AccountView* a = account(key);
-  if (!a) return;
-  bool pick = owners.size() > 1;
+  std::vector<std::string> choices;
+  if (imported) {
+    choices.emplace_back("local");
+    for (const auto& account : accounts_) choices.push_back(account.key);
+  } else {
+    if (installed) choices.emplace_back("local");
+    choices.insert(choices.end(), owners.begin(), owners.end());
+  }
+  std::string key = play_key(g.id);
+  if (key.empty()) {
+    key = imported ? "local" : owner_for(g.id);
+    if (key.empty()) {
+      key = launch_choice(g.id).account_key;
+      if (key.empty()) key = "local";
+    }
+  }
+  const AccountView* a = key == "local" ? nullptr : account(key);
+  if (!a && key != "local" && !imported) return;
+  bool pick = choices.size() > 1;
   std::string lead = installed ? "Playing as" : pick ? "Installing with" : "Owned by";
-  std::string name = account_name(*a);
+  std::string name = key == "local" ? "No account" : a ? account_name(*a) : "Reconnect account";
   ImFont* rf = fonts().regular;
   ImFont* sf = fonts().semibold;
   float r = s(12), h = s(38);
@@ -1563,15 +1617,16 @@ void App::draw_owner(const meta::Game& g, bool installed, float w) {
       draw_glyph(dl, icons::chevron_down, kLabel, {p.x + (w + content) * 0.5f - s(6), p.y + h * 0.5f}, color::text2);
   });
   if (clicked) ImGui::OpenPopup("owner-picker");
-  place_menu(p, h, int(owners.size()) * s(52) + s(12));
+  place_menu(p, h, int(choices.size()) * s(52) + s(12));
   if (begin_menu("owner-picker")) {
-    for (const auto& k : owners) {
-      const AccountView* o = account(k);
-      if (!o) continue;
+    for (const auto& k : choices) {
+      const bool no_account = k == "local";
+      const AccountView* o = no_account ? nullptr : account(k);
+      if (!no_account && !o) continue;
       ImGui::PushID(k.c_str());
       ImVec2 q = ImGui::GetCursorScreenPos();
       float rw = s(300), rh = s(50);
-      bool usable = o->signed_in && !o->needs_reauth;
+      bool usable = no_account || (o->signed_in && !o->needs_reauth);
       bool chosen = ImGui::InvisibleButton("##pick", {rw, rh});
       bool hov = ImGui::IsItemHovered();
       if (hov) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -1579,14 +1634,22 @@ void App::draw_owner(const meta::Game& g, bool installed, float w) {
       if (hov) pdl->AddRectFilled(q, {q.x + rw, q.y + rh}, color::surface_top, s(8));
       avatar(pdl, {q.x + s(24), q.y + rh * 0.5f}, s(15), o, false, kLabel);
       float tx = q.x + s(50);
+      const std::string label = no_account ? "No account" : account_name(*o);
       draw_text(pdl, sf, kSmall + 1, {std::round(tx), text_y(sf, kSmall + 1, q.y + rh * 0.5f - s(9))}, color::text,
-                ellipsize(sf, kSmall + 1, account_name(*o), rw - s(50) - s(34)));
-      std::string state = !usable ? "Reconnect to play" : k == account_key_ ? "Active account" : "Signed in";
+                ellipsize(sf, kSmall + 1, label, rw - s(50) - s(34)));
+      std::string state = no_account ? "Use for for vrSrc and imports"
+                                     : !usable ? "Reconnect to play"
+                                     : k == account_key_ ? "Active account" : "Signed in";
       draw_text(pdl, rf, kLabel + 0.5f, {std::round(tx), text_y(rf, kLabel + 0.5f, q.y + rh * 0.5f + s(9))},
                 usable ? color::text3 : color::warning, state);
       if (k == key) draw_glyph(pdl, icons::check, kSmall, {q.x + rw - s(20), q.y + rh * 0.5f}, color::accent_text);
       if (chosen) {
-        owner_pick_[g.id] = k;
+        if (imported || no_account) {
+          play_pick_[g.id] = k;
+        } else {
+          owner_pick_[g.id] = k;
+          play_pick_.erase(g.id);
+        }
         ImGui::CloseCurrentPopup();
       }
       ImGui::PopID();
@@ -1782,6 +1845,7 @@ void App::draw_downloads() {
   begin_card("downloads", w, {20, 6});
   for (size_t index = 0; index < jobs.size(); ++index) {
     auto& j = jobs[index];
+    const bool vr_source = j.source.starts_with("vrsrc:");
     ImGui::PushID(int(index));
     ImVec2 p = ImGui::GetCursorScreenPos();
     float row_w = ImGui::GetContentRegionAvail().x;
@@ -1799,11 +1863,14 @@ void App::draw_downloads() {
               ellipsize(fonts().semibold, kBody, title, right - x - s(170)));
     bool active = j.state == download::State::queued || j.state == download::State::checking ||
                   j.state == download::State::downloading;
-    float fraction = j.total ? float(double(j.done) / double(j.total)) : 0.f;
+    float fraction = j.total ? std::clamp(float(double(j.done) / double(j.total)), 0.f, 1.f) : 0.f;
     std::string state = j.importing && j.state == download::State::downloading ? "Importing" : download::label(j.state);
     if (j.state == download::State::downloading && j.total) state += std::format("  \xC2\xB7  {:.0f}%", fraction * 100);
-    std::string detail = bytes(j.done) + " of " + (j.total ? bytes(j.total) : "\xE2\x80\xA6");
-    if (j.bytes_per_second > 0 && j.total > j.done && active) {
+    std::string detail =
+        vr_source ? (j.done < 90 ? "Downloading game archive"
+                                 : "Importing to library")
+                  : bytes(j.done) + " of " + (j.total ? bytes(j.total) : "\xE2\x80\xA6");
+    if (!vr_source && j.bytes_per_second > 0 && j.total > j.done && active) {
       auto seconds = uint64_t(double(j.total - j.done) / j.bytes_per_second);
       detail += std::format("  \xC2\xB7  {}/s  \xC2\xB7  {}", bytes(uint64_t(j.bytes_per_second)), time_left(seconds));
     }
@@ -1832,8 +1899,13 @@ void App::draw_downloads() {
       if (active) {
         if (icon_button("pause", icons::pause, nullptr, 36, true, true))
           downloads_->cancel(j.app_id);
-      } else if (icon_button("resume", icons::resume, nullptr, 36, session_ && !options_.offline, true)) {
-        action([&] { downloads_->resume(j, session_->access_token); });
+      } else if (icon_button("resume", icons::resume, nullptr, 36,
+                             j.account == "local" || (session_ && !options_.offline), true)) {
+        action([&] {
+          downloads_->resume(j, session_ && !options_.offline
+                                   ? session_->access_token
+                                   : std::string{});
+        });
       }
       ImGui::SetCursorScreenPos({right - s(116), by});
       if (icon_button("later", icons::chevron_down, nullptr, 36, index + 1 < jobs.size()))
@@ -1870,7 +1942,7 @@ void App::draw_settings() {
     int choice = int(std::ranges::find(percents, settings_.interface_size) - std::begin(percents));
     if (choice == 4) choice = 0;
     float dw = s(180);
-    setting_row(tr("Interface size"), "Makes text and everything else in Venture larger.", dw, s(38), [&] {
+    setting_row(tr("Interface size"), "Makes text and everything else in Lazer larger.", dw, s(38), [&] {
       if (dropdown("interface-size", "", sizes, 4, &choice, dw))
         action([this, size = percents[choice]] {
           settings_.interface_size = size;
@@ -1961,6 +2033,51 @@ void App::draw_settings() {
   end_card();
   gap(20);
 
+  heading("vrSrc");
+  begin_card("vr-source-settings", w, {22, 2});
+  setting_row("Base URI", "The HTTPS endpoint used by the vrSrc catalog.", field_w,
+              s(38), [&] {
+    if (!text_field("##vr-source-uri", "https://", &settings_vr_source_uri_,
+                    field_w).committed)
+      return;
+    if (!vr_source::valid_base_uri(settings_vr_source_uri_)) {
+      settings_vr_source_uri_ = settings_.vr_source_base_uri;
+      error("Use a valid HTTPS Base URI.");
+      return;
+    }
+    action([this, uri = settings_vr_source_uri_] {
+      settings_.vr_source_base_uri = uri;
+      save_settings();
+    });
+  });
+  divider();
+  setting_row("Archive password (Base64)",
+              "Paste the CONFIG_PASSWORD_B64 value from the source script. Lazer decodes it and stores it encrypted.",
+              field_w, s(38), [&] {
+    if (text_field("##vr-source-password", "CONFIG_PASSWORD_B64",
+                   &settings_vr_source_password_, field_w).committed &&
+        !settings_vr_source_password_.empty()) {
+      const auto encoded = settings_vr_source_password_;
+      action([this, encoded] {
+        vr_source::save_password_b64(data_, encoded);
+        notice_ = "vrSrc archive password saved securely.";
+      });
+    }
+  });
+  divider();
+  setting_row("Clear archive password", "Removes the saved password from secure storage.",
+              s(180), s(38), [&] {
+    if (button("Clear password", 0, Tone::secondary, {s(180), s(38)}))
+      action([this] {
+        vr_source::save_password_b64(data_, {});
+        settings_vr_source_password_.clear();
+        notice_ = "vrSrc archive password cleared.";
+      });
+  });
+  ImGui::Dummy({0, 0});
+  end_card();
+  gap(20);
+
   // --smoke-view display* scrolls the Display card into view for screenshots.
   if (options_.smoke_view.starts_with("display")) ImGui::SetScrollHereY(0.0f);
   heading(tr("Display"));
@@ -1988,7 +2105,7 @@ void App::draw_settings() {
           save_settings();
         });
     }, [&] {
-      if (icon_button("passthrough-help", icons::info, "Mixed reality setups (opens the Venture wiki)", kHelpIcon))
+      if (icon_button("passthrough-help", icons::info, "Mixed reality setups (opens the upstream wiki)", kHelpIcon))
         action([] { open_url("https://github.com/Villagers654/Venture/wiki/Mixed-Reality"); });
     });
     if (settings_.passthrough && settings_.color_key) {
@@ -2106,13 +2223,13 @@ void App::draw_settings() {
   }
   divider();
   setting_row("Keep translated code",
-              "Saves the game code Venture translates, so later launches start sooner and load new areas without "
+              "Saves the game code Lazer translates, so later launches start sooner and load new areas without "
               "stutter. Uses up to about 1 GB of disk per game.",
               s(44), s(24), [&] {
     if (toggle("translated-code", &settings_.keep_translated_code)) action([&] { save_settings(); });
   });
   divider();
-  setting_row("Check for updates", "Venture tells you when a new version is out.", s(44), s(24), [&] {
+  setting_row("Check for updates", "Lazer tells you when a new version is out.", s(44), s(24), [&] {
     if (toggle("updates", &settings_.check_updates)) action([&] { save_settings(); });
   });
   ImGui::Dummy({0, 0});  // the last row keeps its bottom padding
@@ -2160,7 +2277,7 @@ void App::draw_settings() {
     if (SDL_Texture* mark = logo(int(m)))
       draw_image(adl, ImTextureID(reinterpret_cast<uintptr_t>(mark)), p, {p.x + m, p.y + m});
     float tx = std::round(p.x + m + s(16)), cy = p.y + m * 0.5f;
-    draw_text(adl, fonts().semibold, kBody, {tx, text_y(fonts().semibold, kBody, cy - s(10))}, color::text, "Venture");
+    draw_text(adl, fonts().semibold, kBody, {tx, text_y(fonts().semibold, kBody, cy - s(10))}, color::text, "Lazer");
     draw_text(adl, fonts().regular, kSmall, {tx, text_y(fonts().regular, kSmall, cy + s(10))}, color::text2,
               "Version " VENTURE_VERSION);
     float bw = row_button_w("Join our Discord", icons::people);
@@ -2566,7 +2683,7 @@ void App::draw_game_advanced(const std::string& id, float width) {
     if (!advanced_confirmed_) {
       // i18n: Warning before a game's troubleshooting switches are shown.
       dialog_text(tr("Troubleshooting settings"),
-                  tr("These change how Venture runs this game. A wrong choice can make it look broken or crash. "
+                  tr("These change how Lazer runs this game. A wrong choice can make it look broken or crash. "
                      "Change them only when asked to in a bug report."));
       // Cancel is the default (the main button, last), and Enter and Escape choose it.
       int clicked = dialog_footer({{tr("Show them")}, {tr("Cancel"), Tone::primary}});
@@ -2722,7 +2839,7 @@ void App::manual_sign_in() {
   const float w = ImGui::GetContentRegionAvail().x;
   const bool paste = link_handler_ != 1 || auth_paste_open_;
   text(sf, kSmall, color::text, paste ? "1. Open this link in any browser and sign in to Meta."
-                                      : "Open this link in any browser and sign in to Meta. When it asks, let it open Venture.");
+                                      : "Open this link in any browser and sign in to Meta. When it asks, let it open Lazer.");
   gap(8);
   const float copy_w = button_width("Copy link"), open_w = button_width("Open");
   ImVec2 p = ImGui::GetCursorScreenPos();
@@ -2811,7 +2928,7 @@ void App::draw_account() {
         if (usable && !a.primary && accounts_.size() > 1 && menu_item("Open at startup", icons::star))
           action([&, key = a.key] { mark_primary(key); });
         if (a.signed_in && menu_item("Sign out", icons::signout)) action([&, key = a.key] { sign_out_account(key); });
-        if (menu_item("Remove from Venture", icons::trash, true)) {
+        if (menu_item("Remove from Lazer", icons::trash, true)) {
           remove_account_ = a.key;
           remove_saves_ = false;
         }
@@ -2909,7 +3026,7 @@ void App::draw_remove_account() {
   if (begin_dialog("Remove account?", 460)) {
     const AccountView* a = remove_account_ ? account(*remove_account_) : nullptr;
     dialog_text("Remove " + (a ? account_name(*a) : std::string("this account")) + "?",
-                "Venture forgets its sign-in. Installed games stay, and you can add the account again any time.");
+                "Lazer forgets its sign-in. Installed games stay, and you can add the account again any time.");
     gap(10);
     divider();
     setting_row("Also delete its saves", "Saves can't be recovered once deleted.", s(44), s(24),
@@ -3195,7 +3312,7 @@ void App::draw_import() {
       save_game_ = games[index].id;
       const bool running = running_.contains(save_game_) && running_[save_game_].process.active();
       ImGui::SetCursorPos({row.x + inner - fw - hw - tw - s(20), row.y});
-      constexpr auto replaces = "Replaces the game's saves in Venture; the current ones are kept in a backup.";
+      constexpr auto replaces = "Replaces the game's saves in Lazer; the current ones are kept in a backup.";
       if (button("From a folder##saves-page", icons::folder, Tone::secondary, {fw, s(kControlH)}, !running))
         choose_save_folder(save_game_);
       if (ImGui::IsItemHovered())
@@ -3590,7 +3707,7 @@ void App::draw_flatpak_steamvr() {
     // i18n: Shown at start in the Linux Flatpak when SteamVR is the active OpenXR runtime.
     dialog_text(tr("SteamVR does not work with the Flatpak"),
                 tr("SteamVR is your OpenXR runtime, and the Flatpak sandbox cannot reach SteamVR, so games will not "
-                   "start. Use the Venture AppImage, tarball or your distribution's package with SteamVR, or use "
+                   "start. Use the Lazer AppImage, tarball or your distribution's package with SteamVR, or use "
                    "WiVRn or Monado with the Flatpak."));
     int clicked = dialog_footer({{tr("OK"), Tone::primary}});
     if (clicked < 0 && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) ||
@@ -3629,7 +3746,7 @@ void App::draw_save_export() {
     const meta::Game* g = game(save_export_target_);
     dialog_text(g ? trf("Send the saves of {0} to the headset?", g->name)
                   : std::string(tr("Send this game's saves to the headset?")),
-                tr("This closes the game on the headset and replaces its saves with Venture's copy. "
+                tr("This closes the game on the headset and replaces its saves with Lazer's copy. "
                    "The headset's current saves are backed up on this computer first."));
     const int clicked = dialog_footer({{tr("Cancel")}, {tr("Send to headset"), Tone::primary, true, icons::save}});
     if (clicked == 1) action([id = save_export_target_, this] { export_saves_later(id); });
@@ -3773,9 +3890,9 @@ void App::check_update() {
     return [this, tag, url, release] {
       const std::string version = tag.starts_with('v') ? tag.substr(1) : tag;
       if (!newer_version(tag, VENTURE_VERSION) || version == settings_.dismissed_update ||
-          !url.starts_with("https://github.com/Villagers654/Venture/releases/"))
+          !url.starts_with("https://github.com/sunny-dee-71/LazerVr/releases/"))
         return;
-      log::info("launcher", "Venture {} is available", version);
+      log::info("launcher", "Lazer {} is available", version);
       update_ = Update{version, url};
       update_->method = update::method();
       update_->file = update::pick(release, update_->method);
@@ -3850,10 +3967,10 @@ void App::draw_update() {
       detail += total ? std::format("Downloading the update: {}%", done * 100 / total)
                       : std::string("Downloading the update\xE2\x80\xA6");
     } else if (update_->method == update::Method::installer)
-      detail += "Venture closes to install it. Your games and saves stay.";
+      detail += "Lazer closes to install it. Your games and saves stay.";
     else
-      detail += "Venture replaces this AppImage and restarts. Your games and saves stay.";
-    dialog_text(std::format("Venture {} is available", version), detail);
+      detail += "Lazer replaces this AppImage and restarts. Your games and saves stay.";
+    dialog_text(std::format("Lazer {} is available", version), detail);
     if (update_ && !update_->error.empty()) {
       gap(8);
       ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + g_dialog_w);
@@ -5170,3 +5287,6 @@ void App::draw_controls_editor(ControlsEdit& e, const ControlsEdit* base, float 
 }
 
 }  // namespace venture::launcher
+
+// MODULES-TAB: keep the Mods page implementation in its feature folder.
+#include "launcher/ui/modules/mods_page.inl"

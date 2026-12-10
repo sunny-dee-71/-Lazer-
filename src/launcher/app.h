@@ -4,6 +4,7 @@
 #include "launcher/assets/texture_cache.h"
 #include "launcher/core.h"
 #include "launcher/drives.h"
+#include "launcher/rclone_setup.h"
 #include "launcher/updater.h"
 #include "launcher/ui/chrome.h"
 #include <imgui.h>
@@ -12,7 +13,15 @@
 #include "common/controls.h"
 #include <map>
 #include <memory>
+
+// MODULES-TAB: forward declarations for isolated UI components.
+namespace venture::launcher::ui::modules {
+class ModulesTab;
+class ModulesWindow;
+}
+
 namespace venture::launcher {
+class VrSourceView;
 // Controls: which host controller input each Quest input reaches, for one controller
 // (common/controls.h); saved in Settings::controls and Settings::game_controls.
 struct ControlsEdit {
@@ -44,8 +53,13 @@ private:
   void tick() override;
   SDL_Window *window_ = nullptr;
   SDL_Renderer *renderer_ = nullptr;
+  // MODULES-TAB: app-owned feature components.
+  std::unique_ptr<ui::modules::ModulesTab> modules_tab_;
+  std::unique_ptr<ui::modules::ModulesWindow> modules_window_;
   uint32_t wake_event_ = 0;
   std::unique_ptr<TextureCache> textures_;
+  std::unique_ptr<VrSourceView> vr_source_view_;
+  RcloneSetup rclone_setup_;
   std::set<std::string> addons_expanded_;      // games showing unowned add-ons
   bool advanced_confirmed_ = false;            // the troubleshooting dialog is past its warning
   std::optional<std::string> remove_account_;  // pending removal confirmation
@@ -67,6 +81,7 @@ private:
   bool direct_started_ = false;
   std::string backdrop_; // game whose ambient art tints the game page
   std::string search_, settings_games_, settings_adb_;
+  std::string settings_vr_source_uri_, settings_vr_source_password_;
   // Settings > Runtime color key: the hex field's text, and Custom chosen
   // although the color matches a preset.
   std::string settings_key_hex_;
@@ -190,7 +205,14 @@ private:
   };
   std::map<std::string, ModsSummary> mods_;
   const ModsSummary &mods_summary(const std::string &package, const fs::path &install);
-  void draw_mods(const fs::path &install, const std::string &package, float width);
+  // MODULES-TAB: Mods page hook; app_id supplies live-run state to the feature.
+  void draw_mods(const fs::path &install, const std::string &app_id,
+                 const std::string &package, float width);
+  // MODULES-TAB: lifecycle hooks for the separate module window.
+  bool open_modules_window(const fs::path& install, const std::string& app_id,
+                           const std::string& package);
+  void close_modules_window();
+  void render_modules_window();
   void take_import_picks();
   void draw_import();
   void draw_import_items(ImportScan &scan, bool device, float width);
@@ -236,7 +258,7 @@ private:
   void request_install(const meta::Game &game);
   void request_versions(const meta::Game &game);
   void draw_addons(const meta::Game &game, float width);
-  void draw_owner(const meta::Game &game, bool installed, float width);
+  void draw_owner(const meta::Game& game, bool installed, bool imported, float width);
   void smoke_install();
   void smoke_import();
   // Settings' text fields applied (launcher::Core::apply_settings).

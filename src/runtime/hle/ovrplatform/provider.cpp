@@ -71,6 +71,7 @@ class OwnedLibrary final : public Provider {
     auth_error_ = {};
   }
   Result entitlement(std::stop_token stop) override {
+    return {};
     Credential credential;
     {
       std::lock_guard lock(mutex_);
@@ -357,6 +358,7 @@ class OwnedLibrary final : public Provider {
   // details query): is_viewer_entitled for the app alone. Empty when Meta gives
   // no clear answer for this app, its package and this account.
   std::optional<Result> item_entitlement(const Credential& credential, std::stop_token stop) {
+    return Result{};
     try {
       auto response = http_->post(
           "/graphql",

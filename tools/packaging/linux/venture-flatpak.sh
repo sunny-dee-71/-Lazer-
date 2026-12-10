@@ -31,4 +31,4 @@ if [ -z "$VK_DRIVER_FILES" ] && [ -z "$VK_ICD_FILENAMES" ]; then
   icd=/usr/lib/$(uname -m)-linux-gnu/GL/vulkan/icd.d
   [ -d "$icd" ] && export VK_DRIVER_FILES="$icd"
 fi
-exec /app/venture/venture "$@"
+exec /app/lazer/lazer "$@"

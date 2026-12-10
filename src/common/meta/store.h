@@ -47,6 +47,9 @@ struct Plan {
   // when known; otherwise plan.json leaves it empty and app_id holds the
   // package as the launcher's key.
   bool local = false;
+  // The vrSrc release hash used to populate an imported install. A newer
+  // catalog hash means the source has published another release.
+  std::string vr_source_hash;
   // A local import's link to the Meta store listing it is (plan.json
   // "storeAppId"), found by package or set by the user, when app_id is the
   // package. The install stays keyed by app_id; the link only names the

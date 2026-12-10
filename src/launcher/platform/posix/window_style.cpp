@@ -15,12 +15,12 @@ void prefer_native_video_driver() {
   // (an X11 API) and loads libGLX and libX11.
   SDL_SetHint(SDL_HINT_OPENGL_LIBRARY, "libOpenGL.so.0");
   // The Wayland app_id: the desktop file's name, so docks and task bars show
-  // its icon (SDL would use the executable's name, "venture").
+  // its icon (SDL would use the executable's name, "lazer").
   SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_IDENTIFIER_STRING, kDesktopId);
 }
 bool client_side_decorations() { return true; }
 const char* video_unavailable_message() {
-  return "The Venture launcher needs a Wayland session, and no Wayland display was reachable "
+  return "The Lazer launcher needs a Wayland session, and no Wayland display was reachable "
          "(check WAYLAND_DISPLAY and XDG_RUNTIME_DIR).";
 }
 }  // namespace venture::launcher

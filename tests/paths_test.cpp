@@ -11,10 +11,10 @@
 #endif
 
 using namespace venture;
-TEST_CASE("Venture migration renames atomically and preserves existing defaults") {
+TEST_CASE("Lazer migration moves Venture data and preserves existing defaults") {
   const auto root = fs::temp_directory_path() / ("venture-migrate-" + random_account_key());
   struct Cleanup { fs::path root; ~Cleanup() { remove_tree(root.parent_path(), root); } } cleanup{root};
-  const auto old = root / "legacy", current = root / "current";
+  const auto old = root / "Venture", current = root / "Lazer";
   CHECK(paths::migrate_data_dir(current, old) == current);
   paths::atomic_write(old / "accounts/index.json", "unchanged index");
   CHECK(paths::migrate_data_dir(current, old) == current);
@@ -24,10 +24,10 @@ TEST_CASE("Venture migration renames atomically and preserves existing defaults"
   CHECK(paths::migrate_data_dir(current, old) == current);
   CHECK(paths::read(old / "keep") == "older profile");
 }
-TEST_CASE("Venture migration failure keeps legacy data and retries") {
+TEST_CASE("Lazer migration failure keeps Venture data and retries") {
   const auto root = fs::temp_directory_path() / ("venture-retry-" + random_account_key());
   struct Cleanup { fs::path root; ~Cleanup() { remove_tree(root.parent_path(), root); } } cleanup{root};
-  const auto old = root / "legacy", current = root / "missing-parent/current";
+  const auto old = root / "Venture", current = root / "missing-parent/Lazer";
   paths::atomic_write(old / "save", "game save");
   CHECK(paths::migrate_data_dir(current, old) == old);
   CHECK(paths::read(old / "save") == "game save");
@@ -35,6 +35,38 @@ TEST_CASE("Venture migration failure keeps legacy data and retries") {
   CHECK(paths::migrate_data_dir(current, old) == current);
   CHECK(paths::read(current / "save") == "game save");
   CHECK_FALSE(fs::exists(old));
+}
+TEST_CASE("Lazer migration prefers Venture and falls back to QuestPort") {
+  const auto root = fs::temp_directory_path() / ("lazer-migrate-" + random_account_key());
+  struct Cleanup { fs::path root; ~Cleanup() { remove_tree(root.parent_path(), root); } } cleanup{root};
+  const auto current = root / "Lazer", venture = root / "Venture", questport = root / "QuestPort";
+  paths::atomic_write(venture / "settings.json", "Venture settings");
+  paths::atomic_write(questport / "settings.json", "QuestPort settings");
+  CHECK(paths::migrate_data_dir(current, venture, questport) == current);
+  CHECK(paths::read(current / "settings.json") == "Venture settings");
+  CHECK(paths::read(questport / "settings.json") == "QuestPort settings");
+  CHECK_FALSE(fs::exists(venture));
+
+  const auto fallback = root / "fallback";
+  const auto fallback_current = fallback / "Lazer";
+  const auto fallback_venture = fallback / "Venture";
+  const auto fallback_questport = fallback / "QuestPort";
+  paths::atomic_write(fallback_questport / "settings.json", "QuestPort settings");
+  CHECK(paths::migrate_data_dir(fallback_current, fallback_venture, fallback_questport) ==
+        fallback_current);
+  CHECK(paths::read(fallback_current / "settings.json") == "QuestPort settings");
+  CHECK_FALSE(fs::exists(fallback_questport));
+
+  const auto blocked = root / "blocked";
+  const auto blocked_current = blocked / "Lazer";
+  const auto blocked_venture = root / "blocked-Venture";
+  const auto blocked_questport = root / "blocked-QuestPort";
+  paths::atomic_write(blocked_venture / "settings.json", "Venture settings");
+  paths::atomic_write(blocked_questport / "settings.json", "QuestPort settings");
+  CHECK(paths::migrate_data_dir(blocked_current, blocked_venture, blocked_questport) ==
+        blocked_venture);
+  CHECK(paths::read(blocked_venture / "settings.json") == "Venture settings");
+  CHECK(paths::read(blocked_questport / "settings.json") == "QuestPort settings");
 }
 TEST_CASE("OBB file publication and cleanup support long per-account paths") {
   const auto root = fs::temp_directory_path() / ("venture-long-" + random_account_key());

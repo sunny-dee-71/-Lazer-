@@ -35,6 +35,7 @@ std::optional<Job> base_job(const std::vector<Job> &jobs, std::string_view id);
 class Manager {
 public:
   struct Services {
+    using Progress = std::function<void(double)>;
     meta::Store::Transport query;
     meta::Store::ReadTransport read;
     std::function<void(std::string, const fs::path &, uint64_t, std::stop_token,
@@ -44,6 +45,10 @@ public:
     std::function<std::unique_ptr<import::Source>(std::string_view spec, std::string_view package,
                                                   std::stop_token)>
         open_source;
+    std::function<std::unique_ptr<import::Source>(
+        std::string_view spec, std::string_view package, std::stop_token,
+        const Progress&)>
+        open_source_with_progress;
   };
   // Hidden direct-launch supervisors service on-demand assets without reading
   // or rewriting the visible launcher's persistent install queue.

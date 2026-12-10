@@ -23,6 +23,12 @@ fs::path migrate_data_dir(const fs::path &current, const fs::path &legacy) {
     log::warn("paths", "Data directory migration failed ({}); using the legacy directory and retrying next start", error.message());
   return legacy;
 }
+fs::path migrate_data_dir(const fs::path &current, const fs::path &legacy,
+                          const fs::path &older_legacy) {
+  auto result = migrate_data_dir(current, legacy);
+  if (result != current) return result;
+  return migrate_data_dir(current, older_legacy);
+}
 namespace {
 // Lenient UTF-8 to UTF-16: well-formed sequences decode; CESU-8 surrogate
 // encodings (ED A0..BF xx) yield their code unit; any other byte >= 0x80 maps

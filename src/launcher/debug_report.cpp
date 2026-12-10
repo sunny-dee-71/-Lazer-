@@ -638,7 +638,7 @@ Run read_run(const fs::path &log, const fs::path &console) {
     run.result = std::format("closed after showing the message \"{}\"", dialog);
     run.failed = true;
   } else if (stopped) {
-    run.result = std::format("stopped from Venture (exit code {})", *exit);
+    run.result = std::format("stopped from Lazer (exit code {})", *exit);
   } else if (exit && *exit == 0) {
     run.result = "the game exited normally (exit code 0)";
   } else if (exit || runtime_error) {
@@ -647,7 +647,7 @@ Run read_run(const fs::path &log, const fs::path &console) {
     run.result = (exit ? "" : "did not start: ") + library::runtime_failure(tail, exit.value_or(1));
     run.failed = true;
   } else {
-    run.result = "no exit recorded (still running, or Venture was closed while it ran)";
+    run.result = "no exit recorded (still running, or Lazer was closed while it ran)";
   }
   return run;
 }
@@ -733,7 +733,7 @@ std::string lower_name(const fs::path &p) {
 // Programs that matter to a VR launch: Venture, VR runtimes and compositors, Steam.
 bool relevant_process(std::string name) {
   std::ranges::transform(name, name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-  for (auto key : {"venture", "openxr", "wivrn", "monado", "steamvr", "vrserver", "vrcompositor", "vrmonitor",
+  for (auto key : {"lazer", "venture", "openxr", "wivrn", "monado", "steamvr", "vrserver", "vrcompositor", "vrmonitor",
                    "vrstartup", "vrdashboard", "gamescope", "envision", "alvr", "ovrserver", "virtualdesktop",
                    "oculusclient", "pimax", "pressure-vessel"})
     if (name.find(key) != std::string::npos) return true;
@@ -761,7 +761,7 @@ void processes_section(std::string &out) {
 void windows_events(std::string &out, std::string &evidence, const Window &window) {
   auto utc = [](Clock::time_point t) { return std::format("{:%FT%T}Z", std::chrono::floor<std::chrono::seconds>(t)); };
   const auto when = std::format("TimeCreated[@SystemTime>='{}' and @SystemTime<='{}']", utc(window.from), utc(window.to));
-  static const std::regex relevant(R"((venture|vrserver|vrcompositor|vrmonitor|vrdashboard|openxr|wivrn|vulkan|nvoglv|amdvlk|igvk))",
+  static const std::regex relevant(R"((lazer|venture|vrserver|vrcompositor|vrmonitor|vrdashboard|openxr|wivrn|vulkan|nvoglv|amdvlk|igvk))",
                                    std::regex::icase);
   struct Query {
     const char *log;
@@ -928,7 +928,7 @@ std::string evidence_section(std::string &out, const Window &window, [[maybe_unu
   journal("Kernel", {"-k", "--since=" + since, "--until=" + until, "--no-pager", "-o", "short-iso", "-n", "400",
                      "--grep=(amdgpu|nouveau|nvidia|nvrm|i915|xe |drm|gpu|vulkan|xid|oom)"});
   std::vector<std::string> dumps;
-  static const std::regex relevant(R"((venture|steam|openxr|wivrn|monado|envision|vrserver|vrcompositor))",
+  static const std::regex relevant(R"((lazer|venture|steam|openxr|wivrn|monado|envision|vrserver|vrcompositor))",
                                    std::regex::icase);
   for (const auto &line : lines_of(capture(which("coredumpctl"), {"--since=" + since, "--until=" + until,
                                                                   "--no-pager", "--no-legend", "list"})))
@@ -1070,9 +1070,9 @@ fs::path write_debug_report(const DebugReport &request) {
   }
 
   auto now = std::chrono::system_clock::now();
-  std::string out = "Venture debug report\n";
+  std::string out = "Lazer debug report\n";
   out += std::format("Created: {}\n", local_time(now, "%Y-%m-%d %H:%M:%S %z"));
-  out += std::format("Venture: {}\n", request.version);
+  out += std::format("Lazer: {}\n", request.version);
   if (package.empty()) out += "Game: none launched yet\n";
   else if (request.game.empty()) out += std::format("Game: {}\n", package);
   else out += std::format("Game: {} ({})\n", request.game, package);
@@ -1102,7 +1102,7 @@ fs::path write_debug_report(const DebugReport &request) {
   std::vector<std::string> steps;
   out += "\n=== Likely cause ===\n";
   if (!run) {
-    out += package.empty() ? "No game has been started with this Venture yet.\n"
+    out += package.empty() ? "No game has been started with Lazer yet.\n"
                            : std::format("{} has no run to report yet.\n", request.game.empty() ? package : request.game);
     steps.push_back("Start the game that has the problem, then send a new report.");
   } else if (!run->failed &&
@@ -1111,7 +1111,7 @@ fs::path write_debug_report(const DebugReport &request) {
     // Games that need a Meta user (Pinball FX VR) wait on a black screen without one.
     out += "The game ran without a Meta user: no Meta account was signed in for it. Games that need one can "
            "stay on a black or loading screen.\n";
-    steps.push_back("Sign in with Meta in Venture (the account that owns the game), then start the game again.");
+    steps.push_back("Sign in with Meta in Lazer (the account that owns the game), then start the game again.");
   } else if (!run->failed) {
     out += "The last run did not fail. If the problem happened in an earlier run, start the game again, "
            "reproduce it, then send a new report.\n";
@@ -1125,7 +1125,7 @@ fs::path write_debug_report(const DebugReport &request) {
     if (tail_log(runtime_log, 512 << 10).find("Application credentials received without a user: error -20001") !=
         std::string::npos) {
       out += "No Meta account was signed in for the game, so its ownership check failed and it closed.\n";
-      steps.push_back("Sign in with Meta in Venture (the account that owns the game), then start the game again.");
+      steps.push_back("Sign in with Meta in Lazer (the account that owns the game), then start the game again.");
     } else {
       out += "Meta refused the game's ownership check: the signed-in account may not own it.\n";
       steps.push_back("Sign in with the Meta account that owns the game, then start it again.");
@@ -1276,7 +1276,7 @@ fs::path write_debug_report(const DebugReport &request) {
 
   const fs::path dir = request.data / "reports";
   fs::create_directories(dir);
-  fs::path file = dir / std::format("venture-report-{}{}.txt", package.empty() ? "" : package + "-",
+  fs::path file = dir / std::format("lazer-report-{}{}.txt", package.empty() ? "" : package + "-",
                                     local_time(now, "%Y%m%d-%H%M%S"));
   std::ofstream(file, std::ios::binary) << redact(std::move(out), request.private_text);
   prune(dir);

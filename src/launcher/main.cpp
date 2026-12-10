@@ -20,7 +20,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     auto out = GetStdHandle(STD_OUTPUT_HANDLE);
     if ((!out || out == INVALID_HANDLE_VALUE) && AttachConsole(ATTACH_PARENT_PROCESS))
       out = GetStdHandle(STD_OUTPUT_HANDLE);
-    const std::string text = std::string("Venture ") + VENTURE_VERSION + "\n";
+    const std::string text = std::string("Lazer ") + VENTURE_VERSION + "\n";
     DWORD written = 0;
     if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, text.data(), DWORD(text.size()), &written, nullptr);
     return 0;
@@ -34,7 +34,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 int main(int argc, char **argv) {
   // Package managers and smoke tests check the installed binary headlessly.
   if (argc == 2 && std::strcmp(argv[1], "--version") == 0) {
-    std::printf("Venture %s\n", VENTURE_VERSION);
+    std::printf("Lazer %s\n", VENTURE_VERSION);
     return 0;
   }
   // A browser handing back Meta's sign-in address (sign_in_link.h).

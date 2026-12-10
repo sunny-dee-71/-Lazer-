@@ -26,7 +26,7 @@ Result completed(const meta::File& f, std::string path) {
 }
 Error requires_launcher() {
   return {ErrorCode::unavailable, 0,
-          "Venture: asset download requires launcher"};
+          "Lazer: asset download requires launcher"};
 }
 Error unknown_asset() {
   return {ErrorCode::not_entitled, 0,

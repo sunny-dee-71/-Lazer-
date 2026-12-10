@@ -46,7 +46,7 @@ std::vector<InstallLocation> install_locations(const library::Settings &settings
   }
   for (const auto &v : volumes)
     if (std::ranges::find(used, &v) == used.end())
-      result.push_back({v.root / "Venture Games", v.name, false});
+      result.push_back({v.root / "Lazer Games", v.name, false});
   return result;
 }
 

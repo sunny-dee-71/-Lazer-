@@ -53,6 +53,11 @@ Venture is not endorsed by these companies.
 The runtime's JIT block cache compresses its records with LZ4 (`lib/lz4.c`,
 BSD-2-Clause, `lib/LICENSE` in the pinned archive).
 
+On first interactive launch, Lazer can download the latest stable rclone
+executable for the current platform from the official rclone GitHub release.
+Its MIT license is saved alongside the executable as `RCLONE/COPYING` in
+Lazer's per-user app-data folder.
+
 ## Lucide
 
 The launcher's built-in icon font (`src/launcher/assets/venture-icons.ttf`,

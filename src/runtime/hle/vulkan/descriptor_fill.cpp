@@ -19,6 +19,7 @@
 #include "common/log.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <map>
 #include <memory>
@@ -168,6 +169,57 @@ VkResult VKAPI_CALL allocate_sets(VkDevice device, const VkDescriptorSetAllocate
                                                                        writes.data(), 0, nullptr);
   return result;
 }
+// Descriptor pool headroom.
+//
+// Quest drivers (Adreno) let a game allocate more sets and descriptors than the
+// pool it created declares; desktop drivers return VK_ERROR_OUT_OF_POOL_MEMORY
+// (or VK_ERROR_FRAGMENTED_POOL) instead. A game written against the lenient
+// behaviour does not handle the failure, so a material or light data set is
+// left unbound for that frame and the scene flickers. Pools are created with
+// maxSets and every plain pool size multiplied by a small factor (default 2), so
+// the strict driver has the room the lenient one never checked for. A pool the
+// driver refuses at the larger size is created again exactly as the game asked.
+// Pools with extension structures, and sizes that are not plain descriptor
+// counts (inline uniform blocks count bytes, mutable and acceleration structure
+// descriptors), are created unchanged. VENTURE_VULKAN_POOL_HEADROOM=1 turns this
+// off; 2 to 8 sets the factor.
+VkResult VKAPI_CALL create_pool(VkDevice device, const VkDescriptorPoolCreateInfo* info,
+                                const VkAllocationCallbacks* alloc, VkDescriptorPool* out) {
+  auto create = host<PFN_vkCreateDescriptorPool>(device, "vkCreateDescriptorPool");
+  static const std::uint32_t factor = [] {
+    const auto* value = venture::environment::getenv("VENTURE_VULKAN_POOL_HEADROOM");
+    if (!value || !*value) return 2u;
+    return std::uint32_t(std::clamp(std::strtoul(value, nullptr, 10), 1ul, 8ul));
+  }();
+  if (factor <= 1 || !info || info->pNext || !info->poolSizeCount || !info->pPoolSizes || !info->maxSets)
+    return create(device, info, alloc, out);
+  constexpr std::uint32_t no_scale_from = 1u << 16;  // pools this large are already generous
+  thread_local std::vector<VkDescriptorPoolSize> sizes;
+  sizes.assign(info->pPoolSizes, info->pPoolSizes + info->poolSizeCount);
+  for (auto& size : sizes) {
+    switch (size.type) {
+      case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
+      case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+      case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_NV:
+      case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
+        return create(device, info, alloc, out);
+      default:
+        break;
+    }
+    if (size.descriptorCount < no_scale_from) size.descriptorCount *= factor;
+  }
+  VkDescriptorPoolCreateInfo scaled = *info;
+  scaled.maxSets = info->maxSets < no_scale_from ? info->maxSets * factor : info->maxSets;
+  scaled.pPoolSizes = sizes.data();
+  const auto result = create(device, &scaled, alloc, out);
+  static bool logged = false;  // the first pool only; racing threads may both log, which is harmless
+  if (result == VK_SUCCESS) {
+    if (!std::exchange(logged, true))
+      log::info("vulkan", "Descriptor pools get {}x headroom (VENTURE_VULKAN_POOL_HEADROOM=1 turns this off)", factor);
+    return result;
+  }
+  return create(device, info, alloc, out);
+}
 }  // namespace
 
 std::vector<NullFillBinding> null_fill_plan(const VkDescriptorSetLayoutCreateInfo& info, bool push) {
@@ -265,6 +317,7 @@ PFN_vkVoidFunction descriptor_fill_proc(std::string_view name) {
   if (name == "vkCreateDescriptorSetLayout") return reinterpret_cast<PFN_vkVoidFunction>(create_layout);
   if (name == "vkDestroyDescriptorSetLayout") return reinterpret_cast<PFN_vkVoidFunction>(destroy_layout);
   if (name == "vkAllocateDescriptorSets") return reinterpret_cast<PFN_vkVoidFunction>(allocate_sets);
+  if (name == "vkCreateDescriptorPool") return reinterpret_cast<PFN_vkVoidFunction>(create_pool);
   return nullptr;
 }
 void release_descriptor_fill_device(VkDevice device) {

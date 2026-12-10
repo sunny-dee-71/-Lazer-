@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory(prefix="venture-settings-cli-") as temporary:
     }))
     run("set", "games-folder", str(root / "games"))
     env["VENTURE_RUNTIME"] = str(probe)  # the runtime is not a setting; development names another one
+    # With no account configured and no --as selection, ordinary Play uses the local identity.
+    result = command("play", "org.venture.passthrough")
+    assert result["exitCode"] == 0, result
+    launch_options = json.loads((install / "launch-options.json").read_text())
+    assert launch_options["localAccount"] is True
+    assert launch_options["devIdentityArg"] is False
     for value in ("off", "on", "off"):
         run("set", "passthrough", value)
         assert run()["passthrough"] == (value == "on")
@@ -59,7 +65,10 @@ with tempfile.TemporaryDirectory(prefix="venture-settings-cli-") as temporary:
         env["VENTURE_PASSTHROUGH"] = "0" if value == "on" else "1"
         result = command("play", "org.venture.passthrough", "--as", "local")
         assert result["exitCode"] == 0, result
-        assert json.loads((install / "launch-options.json").read_text())["passthrough"] == ("1" if value == "on" else "0")
+        launch_options = json.loads((install / "launch-options.json").read_text())
+        assert launch_options["passthrough"] == ("1" if value == "on" else "0")
+        assert launch_options["localAccount"] is True
+        assert launch_options["devIdentityArg"] is False
     # VENTURE_PC_AUDIO reaches the runtime: the global choice, then a game's own over it.
     def launched_pc_audio():
         env["VENTURE_PC_AUDIO"] = "inherited"  # the launcher's value wins

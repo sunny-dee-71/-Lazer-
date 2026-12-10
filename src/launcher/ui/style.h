@@ -1,7 +1,7 @@
-// Venture launcher design system: color tokens, type scale, icons, motion
+// Launcher design system: color tokens, type scale, icons, motion
 // and the small set of custom-drawn controls the views are built from. The
 // look follows Meta Horizon's dark theme: neutral greys (never pure black or
-// white), one blue for primary actions, pill-shaped controls and light
+// white), one green for primary actions, pill-shaped controls and light
 // selected states.
 #pragma once
 #include <imgui.h>
@@ -21,15 +21,15 @@ inline constexpr ImU32 stroke_hi = IM_COL32(255, 255, 255, 40);
 inline constexpr ImU32 text = IM_COL32(228, 230, 235, 255);
 inline constexpr ImU32 text2 = IM_COL32(168, 171, 178, 255);     // secondary
 inline constexpr ImU32 text3 = IM_COL32(122, 126, 134, 255);     // hints, captions
-inline constexpr ImU32 selected = IM_COL32(228, 230, 235, 255);  // selected nav item / chip
-inline constexpr ImU32 on_selected = IM_COL32(24, 25, 28, 255);
-inline constexpr ImU32 accent = IM_COL32(0, 100, 224, 255);      // primary actions
-inline constexpr ImU32 accent_hi = IM_COL32(26, 119, 242, 255);
-inline constexpr ImU32 accent_lo = IM_COL32(0, 84, 190, 255);
-inline constexpr ImU32 accent_text = IM_COL32(77, 155, 255, 255);  // links, highlights on dark
-inline constexpr ImU32 accent_wash = IM_COL32(77, 155, 255, 38);
+inline constexpr ImU32 selected = IM_COL32(167, 243, 208, 255);  // selected nav item / chip
+inline constexpr ImU32 on_selected = IM_COL32(6, 55, 42, 255);
+inline constexpr ImU32 accent = IM_COL32(16, 185, 129, 255);     // emerald primary actions
+inline constexpr ImU32 accent_hi = IM_COL32(52, 211, 153, 255);  // brighter interactive state
+inline constexpr ImU32 accent_lo = IM_COL32(4, 120, 87, 255);    // forest green
+inline constexpr ImU32 accent_text = IM_COL32(110, 231, 183, 255);  // mint links and highlights
+inline constexpr ImU32 accent_wash = IM_COL32(110, 231, 183, 38);
 inline constexpr ImU32 on_accent = IM_COL32(255, 255, 255, 255);
-inline constexpr ImU32 positive = IM_COL32(69, 189, 98, 255);
+inline constexpr ImU32 positive = IM_COL32(52, 211, 153, 255);
 inline constexpr ImU32 warning = IM_COL32(247, 185, 40, 255);
 inline constexpr ImU32 danger = IM_COL32(243, 66, 95, 255);
 inline constexpr ImU32 danger_wash = IM_COL32(243, 66, 95, 38);
@@ -74,9 +74,10 @@ inline constexpr char32_t library = 0xE8F1, download = 0xE896, settings = 0xE713
 void set_scale(float scale);
 float scale();
 inline float s(float v) { return v * scale(); }
-// Smoothly approaches `target` (critically damped-ish), keyed by ImGui id.
+// Smoothly approaches `target` (critically damped-ish), keyed by context and ImGui id.
 float anim(ImGuiID id, float target, float speed = 16.f);
 float anim(const char* key, float target, float speed = 16.f);
+void forget_context_animations(ImGuiContext* context);
 
 void apply_style();
 

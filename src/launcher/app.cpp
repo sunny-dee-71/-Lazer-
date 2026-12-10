@@ -1,9 +1,15 @@
 #include "launcher/exit_report.h"
 #include "launcher/app.h"
 #include "launcher/i18n/i18n.h"
+#include "launcher/vr_source.h"
+#include "launcher/ui/vr_source_view.h"
+// MODULES-TAB: feature-specific UI and window lifecycle.
+#include "launcher/ui/modules/modules_tab.h"
+#include "launcher/ui/modules/modules_window.h"
 #include "common/library/import.h"
 #include "common/download/asset_files.h"
 #include "common/file_ops.h"
+#include "common/rclone.h"
 #include "common/saves_migration.h"
 #include "hle/ovrplatform/broker.h"
 #include "common/log.h"
@@ -87,12 +93,19 @@ void App::fit_window() {
 App::App(Options options) : Core(std::move(options)) {
   settings_games_ = paths::utf8(settings_.games);
   settings_adb_ = paths::utf8(settings_.adb);
+  settings_vr_source_uri_ = settings_.vr_source_base_uri;
+  try {
+    settings_vr_source_password_ = vr_source::load_password_b64(data_);
+  } catch (const std::exception& error) {
+    this->error(std::string("Could not load the saved vrSrc archive password: ") +
+                error.what());
+  }
   settings_key_hex_ = settings_.key_color;
   prefer_native_video_driver();
   if (!SDL_Init(SDL_INIT_VIDEO))
     throw std::runtime_error(std::string(video_unavailable_message()) + " (" + SDL_GetError() + ")");
   window_ = SDL_CreateWindow(
-      "Venture", 1380, 880,
+      "Lazer", 1380, 880,
       SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN |
           (client_side_decorations() ? SDL_WINDOW_BORDERLESS : 0));
   if (!window_)
@@ -128,6 +141,10 @@ App::App(Options options) : Core(std::move(options)) {
   io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
   io.IniFilename = nullptr;
   ui::load_fonts();
+  // MODULES-TAB: add the readout font before the shared atlas is built.
+  modules_tab_ = std::make_unique<ui::modules::ModulesTab>();
+  modules_tab_->load_fonts();
+  modules_window_ = std::make_unique<ui::modules::ModulesWindow>();
   theme();
   ImGui_ImplSDL3_InitForSDLRenderer(window_, renderer_);
   ImGui_ImplSDLRenderer3_Init(renderer_);
@@ -138,7 +155,11 @@ App::App(Options options) : Core(std::move(options)) {
     platform.Platform_SetImeDataFn = set_ime_data;
   textures_ =
       std::make_unique<TextureCache>(renderer_, data_, [this] { wake(); });
+  vr_source_view_ =
+      std::make_unique<VrSourceView>(data_, [this] { wake(); });
   start();
+  rclone_setup_.start(options_.interactive() && !options_.offline,
+                      [this] { wake(); });
   if (options_.smoke_install.empty() && !options_.launch_requested)
     SDL_ShowWindow(window_);
   if (options_.smoke_view == "downloads")
@@ -182,7 +203,7 @@ App::App(Options options) : Core(std::move(options)) {
   if (options_.smoke_view.starts_with("controls"))
     page_ = 5;
   // The manual sign-in steps, with an example link (nothing is sent to Meta).
-  // manual-sign-in-paste: where Venture cannot open oculus:// links.
+  // manual-sign-in-paste: where Lazer cannot open oculus:// links.
   if (options_.smoke_view == "manual-sign-in" || options_.smoke_view == "manual-sign-in-paste") {
     page_ = 3;
     signing_in_ = auth_manual_ = true;
@@ -197,17 +218,21 @@ App::App(Options options) : Core(std::move(options)) {
     report_ = SharedReport{{}, "https://dpaste.com/EXAMPLE00", {}};
   // The update dialog an installed copy shows (nothing downloads until Update now).
   if (options_.smoke_view == "update") {
-    const std::string release = "https://github.com/Villagers654/Venture/releases/";
+    const std::string release = "https://github.com/sunny-dee-71/LazerVr/releases/";
     update_checked_ = true;
     update_ = Update{"0.1.1", release + "tag/v0.1.1"};
     update_->method = update::Method::installer;
-    update_->file = update::Asset{"Venture-windows64-setup.exe", release + "download/v0.1.1/Venture-windows64-setup.exe"};
+    update_->file = update::Asset{"Lazer-windows64-setup.exe", release + "download/v0.1.1/Lazer-windows64-setup.exe"};
     update_->sums = update::Asset{"SHA256SUMS", release + "download/v0.1.1/SHA256SUMS"};
   }
   if (!options_.smoke_import.empty())
     scan_local(options_.smoke_import);
 }
 App::~App() {
+  rclone_setup_.stop();
+  vr_source_view_.reset();
+  // MODULES-TAB: close the secondary SDL resources before shutdown.
+  close_modules_window();
   shutdown();
   textures_.reset();
   for (auto &[pixels, texture] : logos_)
@@ -441,10 +466,15 @@ SDL_Texture *App::discord_logo(int pixels) {
 }
 void App::tick() {
   Core::tick();
+  if (options_.interactive() && !options_.offline && Rclone::installed())
+    vr_source_view_->sync_on_startup();
   take_import_picks();
   textures_->drain();
-  for (auto &g : visible_games())
-    textures_->request(g, !options_.offline, store_id_of(g.id));
+  vr_source_view_->drain(
+      [this](std::string_view id) { on_art_changed(id); },
+      [this](const std::vector<vr_source::Game>& games) {
+        set_vr_source_catalog(games);
+      });
 }
 void App::choose_import(bool folder) {
   // Portal (or zenity) dialogs answer on another thread; picks queue up for
@@ -581,9 +611,13 @@ int App::run() {
     auto frame = SDL_GetTicks();
     SDL_Event event{};
     auto process = [&](SDL_Event &e) {
-      // Pointer positions from window coordinates to pixels, ImGui's coordinates.
-      SDL_ConvertEventToRenderCoordinates(renderer_, &e);
-      ImGui_ImplSDL3_ProcessEvent(&e);
+      SDL_Window* event_window = SDL_GetWindowFromEvent(&e);
+      // MODULES-TAB: route native-window events through its own ImGui context.
+      const bool modules_event = modules_window_->process_event(e);
+      if (!modules_event) {
+        SDL_ConvertEventToRenderCoordinates(renderer_, &e);
+        ImGui_ImplSDL3_ProcessEvent(&e);
+      }
       if (e.type == SDL_EVENT_QUIT ||
           (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
            e.window.windowID == SDL_GetWindowID(window_))) {
@@ -596,7 +630,8 @@ int App::run() {
       // A dropped APK, folder or archive opens the import page with it.
       if (e.type == SDL_EVENT_DROP_FILE && e.drop.data)
         scan_local(paths::from_utf8(e.drop.data));
-      if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+      if (e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED &&
+          event_window == window_) {
         scale_ = ui_scale(window_) * float(settings_.interface_size) / 100;
         theme();
       }
@@ -609,6 +644,8 @@ int App::run() {
       process(event);
     while (SDL_PollEvent(&event))
       process(event);
+    // MODULES-TAB: defer secondary-window destruction until event processing ends.
+    if (modules_window_->take_close_request()) close_modules_window();
     tick();
     if (options_.launch_requested) {
       if (!direct_started_ && !scanning_) {
@@ -736,6 +773,8 @@ int App::run() {
         action([&] { save_screenshot(renderer_, options_.screenshot); });
       quit_ = true;
     }
+    // MODULES-TAB: render before the main VSync present to keep frame pacing stable.
+    render_modules_window();
     SDL_RenderPresent(renderer_);
     auto elapsed = SDL_GetTicks() - frame;
     if (elapsed < 17)
@@ -775,8 +814,8 @@ int run(Options options) {
     log::error("launcher", "Launcher initialization failed. See system "
                            "graphics configuration and folder permissions.");
     if (!direct) SDL_ShowSimpleMessageBox(
-        SDL_MESSAGEBOX_ERROR, "Venture",
-        "Venture could not start. Check graphics drivers and access to the "
+        SDL_MESSAGEBOX_ERROR, "Lazer",
+        "Lazer could not start. Check graphics drivers and access to the "
         "application data folder.",
         nullptr);
     return 1;

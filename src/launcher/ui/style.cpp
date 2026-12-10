@@ -26,7 +26,8 @@ struct AnimState {
   float value;
   int frame;
 };
-std::unordered_map<ImGuiID, AnimState> g_anim;
+std::unordered_map<ImGuiContext*, std::unordered_map<ImGuiID, AnimState>>
+    g_anim;
 
 std::string encode(char32_t cp) {
   std::string out;
@@ -221,7 +222,9 @@ float scale() { return g_scale; }
 
 float anim(ImGuiID id, float target, float speed) {
   int frame = ImGui::GetFrameCount();
-  auto [it, inserted] = g_anim.try_emplace(id, AnimState{target, frame});
+  auto& context_anim = g_anim[ImGui::GetCurrentContext()];
+  auto [it, inserted] =
+      context_anim.try_emplace(id, AnimState{target, frame});
   if (!inserted && it->second.frame != frame) {
     float dt = ImGui::GetIO().DeltaTime;
     float k = 1 - std::exp(-speed * dt);
@@ -232,6 +235,9 @@ float anim(ImGuiID id, float target, float speed) {
   return it->second.value;
 }
 float anim(const char* key, float target, float speed) { return anim(ImGui::GetID(key), target, speed); }
+void forget_context_animations(ImGuiContext* context) {
+  g_anim.erase(context);
+}
 
 void apply_style() {
   ImGuiStyle& st = ImGui::GetStyle();

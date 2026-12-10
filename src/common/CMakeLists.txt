@@ -31,6 +31,7 @@ add_library(venture_common STATIC
   download/manager.cpp
   download/asset_files.cpp
 )
+target_sources(venture_common PRIVATE ${LAZER_COMMON_SOURCES})
 target_include_directories(venture_common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 # The eye scale database (third_party/venture-eye-scale, a copy of its own
 # repository; tools/sync_eye_scale_db.py) is compiled in.

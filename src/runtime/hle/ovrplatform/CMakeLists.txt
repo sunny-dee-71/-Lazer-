@@ -17,6 +17,7 @@ add_library(venture_ovrplatform STATIC
   asset_service.cpp
   progression.cpp
 )
+target_sources(venture_ovrplatform PRIVATE ${LAZER_OVRPLATFORM_SOURCES})
 if(WIN32)
   target_sources(venture_ovrplatform PRIVATE ../../platform/win32/ovrplatform_locale.cpp)
 else()

@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Venture
+Name=Lazer
 GenericName=Quest game runtime
 Comment=Play Meta Quest games on PC VR
-Exec=venture %U
+Exec=lazer %U
 Icon=org.venture_emu.Venture
 Terminal=false
 Categories=Game;

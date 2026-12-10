@@ -881,7 +881,7 @@ TEST_CASE("install locations list library folders first, then a new folder on "
   const fs::path library = "D:\\Games";
 #else
   const fs::path c = "/home", d = "/run/media/me/Data", e = "/run/media/me/Data2";
-  const fs::path games = "/home/me/.local/share/venture/games";
+  const fs::path games = "/home/me/.local/share/lazer/games";
   const fs::path library = "/run/media/me/Data/Games";
 #endif
   library::Settings settings;
@@ -895,7 +895,7 @@ TEST_CASE("install locations list library folders first, then a new folder on "
   CHECK(locations[1].folder == library);
   CHECK(locations[1].drive == "D");
   // Data2 is its own drive, not inside Data.
-  CHECK(locations[2].folder == e / "Venture Games");
+  CHECK(locations[2].folder == e / "Lazer Games");
   CHECK(locations[2].drive == "E");
   CHECK_FALSE(locations[2].library);
 }
@@ -974,7 +974,7 @@ TEST_CASE("debug reports keep the last launch and leave out names, folders and t
   std::ifstream in(file, std::ios::binary);
   std::string report((std::istreambuf_iterator<char>(in)), {});
   CHECK(file.parent_path() == data / "reports");
-  CHECK(report.find("Venture: 9.9.9") != std::string::npos);
+  CHECK(report.find("Lazer: 9.9.9") != std::string::npos);
   CHECK(report.find("Game: com.example.game") != std::string::npos);
   CHECK(report.find("started from ~") != std::string::npos);
   CHECK(report.find("runtime-com.example.game-20260101-000000-1-2.dmp") != std::string::npos);
@@ -1311,23 +1311,23 @@ TEST_CASE("a HotSpot fatal error report names the native crash like Venture's cr
 TEST_CASE("updates pick this platform's release file and its checksum") {
   using namespace venture::launcher;
   const auto release = Json::parse(R"({"assets": [
-    {"name": "SHA256SUMS", "size": 300, "browser_download_url": "https://github.com/Villagers654/Venture/releases/download/v9/SHA256SUMS"},
-    {"name": "Venture-9-linux-x86_64.AppImage", "size": 7, "browser_download_url": "https://github.com/Villagers654/Venture/releases/download/v9/Venture-9-linux-x86_64.AppImage"},
-    {"name": "Venture-windows64-setup.exe", "size": 9, "browser_download_url": "https://evil.example/Venture-windows64-setup.exe"},
-    {"name": "Venture-windows64.zip", "size": 8, "browser_download_url": "https://github.com/Villagers654/Venture/releases/download/v9/Venture-windows64.zip"}]})");
+    {"name": "SHA256SUMS", "size": 300, "browser_download_url": "https://github.com/sunny-dee-71/LazerVr/releases/download/v9/SHA256SUMS"},
+    {"name": "Lazer-9-linux-x86_64.AppImage", "size": 7, "browser_download_url": "https://github.com/sunny-dee-71/LazerVr/releases/download/v9/Lazer-9-linux-x86_64.AppImage"},
+    {"name": "Lazer-windows64-setup.exe", "size": 9, "browser_download_url": "https://evil.example/Lazer-windows64-setup.exe"},
+    {"name": "Lazer-windows64.zip", "size": 8, "browser_download_url": "https://github.com/sunny-dee-71/LazerVr/releases/download/v9/Lazer-windows64.zip"}]})");
   const auto image = update::pick(release, update::Method::appimage);
   REQUIRE(image);
-  CHECK(image->name == "Venture-9-linux-x86_64.AppImage");
+  CHECK(image->name == "Lazer-9-linux-x86_64.AppImage");
   CHECK(image->size == 7);
-  // Only GitHub serves Venture's releases.
+  // Only GitHub serves Lazer's releases.
   CHECK_FALSE(update::pick(release, update::Method::installer));
   CHECK_FALSE(update::pick(release, update::Method::page));
   CHECK(update::sums(release));
   const std::string a(64, 'A'), b(64, 'b');
-  const auto text = a + "  Venture-windows64-setup.exe\r\n" + b + " *Venture-9-linux-x86_64.AppImage\n" + "zz  bad\n";
-  CHECK(update::expected_sum(text, "Venture-windows64-setup.exe") == std::string(64, 'a'));
-  CHECK(update::expected_sum(text, "Venture-9-linux-x86_64.AppImage") == b);
-  CHECK(update::expected_sum(text, "Venture-windows64.zip").empty());
+  const auto text = a + "  Lazer-windows64-setup.exe\r\n" + b + " *Lazer-9-linux-x86_64.AppImage\n" + "zz  bad\n";
+  CHECK(update::expected_sum(text, "Lazer-windows64-setup.exe") == std::string(64, 'a'));
+  CHECK(update::expected_sum(text, "Lazer-9-linux-x86_64.AppImage") == b);
+  CHECK(update::expected_sum(text, "Lazer-windows64.zip").empty());
 }
 
 TEST_CASE("store catalogs keep Meta's asset type and name language packs by file") {

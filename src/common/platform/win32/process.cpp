@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <algorithm>
 #include <atomic>
+#include <mutex>
 #include <thread>
 namespace venture {
 namespace {
@@ -177,7 +178,8 @@ std::optional<int> Process::poll() {
 }
 int run_tool(const fs::path &exe, const std::vector<std::string> &args,
              const std::function<void(std::string_view)> &output,
-             std::string *error, std::stop_token stop) {
+             std::string *error, std::stop_token stop,
+             const std::function<void(std::string_view)> &error_output) {
   auto absolute = fs::absolute(exe);
   std::wstring cmd = quote_windows_arg(absolute.wstring());
   for (auto &a : args)
@@ -234,26 +236,36 @@ int run_tool(const fs::path &exe, const std::vector<std::string> &args,
   // pending reads are cancelled.
   std::string errors;
   std::exception_ptr failed;
+  std::mutex callback_mutex;
   std::atomic<bool> out_done{false}, err_done{false};
+  auto consume = [&](const std::function<void(std::string_view)> &callback,
+                     std::string_view chunk) {
+    std::lock_guard lock(callback_mutex);
+    if (failed || stop.stop_requested())
+      return;
+    try {
+      callback(chunk);
+    } catch (...) {
+      failed = std::current_exception();
+      TerminateProcess(pi.hProcess, 1);
+    }
+  };
   std::jthread out_reader([&] {
     std::vector<char> buffer(64 * 1024);
     DWORD n = 0;
     while (ReadFile(out_read, buffer.data(), DWORD(buffer.size()), &n, nullptr) && n) {
-      if (failed || stop.stop_requested()) continue;
-      try {
-        output({buffer.data(), n});
-      } catch (...) {
-        failed = std::current_exception();
-        TerminateProcess(pi.hProcess, 1);
-      }
+      consume(output, {buffer.data(), n});
     }
     out_done = true;
   });
   std::jthread err_reader([&] {
     char buffer[4096];
     DWORD n = 0;
-    while (ReadFile(err_read, buffer, sizeof buffer, &n, nullptr) && n)
+    while (ReadFile(err_read, buffer, sizeof buffer, &n, nullptr) && n) {
       if (errors.size() < 64 * 1024) errors.append(buffer, n);
+      if (error_output)
+        consume(error_output, {buffer, n});
+    }
     err_done = true;
   });
   bool terminated = false;

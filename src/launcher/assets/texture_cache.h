@@ -2,6 +2,8 @@
 #include "common/meta/store.h"
 #include "launcher/worker.h"
 #include <SDL3/SDL.h>
+#include <chrono>
+#include <cstdint>
 #include <map>
 #include <set>
 #include <vector>
@@ -25,7 +27,10 @@ public:
   SDL_Texture *ambient(std::string_view id) const;
   void drain();
   size_t size() const { return covers_.size(); }
-  void retry() { requested_.clear(); }
+  void retry() {
+    requested_.clear();
+    retry_after_.clear();
+  }
 
 private:
   struct Cover {
@@ -41,6 +46,8 @@ private:
   std::map<std::string, Cover> covers_;
   std::map<std::string, SDL_Texture *> ambient_;
   std::set<std::string> requested_;
+  std::map<std::string, std::uint64_t> generations_;
+  std::map<std::string, std::chrono::steady_clock::time_point> retry_after_;
   std::vector<SDL_Texture *> retired_;  // forgotten; destroyed after the frame that drew them
   int frame_ = 0;
   Worker worker_;

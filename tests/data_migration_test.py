@@ -10,11 +10,39 @@ from fixture_wait import HANG_SECONDS, wait_for
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.bootstrap import junction
 from tools.remove_worktree import remove_tree
+from tools.venture_paths import data_dir as resolve_data_dir
 
 CHILD = sys.argv.pop(1)
 
 
 class DataMigrationTest(unittest.TestCase):
+    def test_python_data_root_prefers_lazer_then_existing_legacy_roots(self):
+        with tempfile.TemporaryDirectory(prefix="lazer-data-root-") as tmp:
+            root = Path(tmp)
+            for name, windows, current_name, previous_name, legacy_name in (
+                ("windows", True, "Lazer", "Venture", "QuestPort"),
+                ("xdg", False, "lazer", "venture", "questport"),
+                ("home", False, "lazer", "venture", "questport"),
+            ):
+                case_root = root / name
+                if windows:
+                    env = {"LOCALAPPDATA": str(case_root)}
+                elif name == "xdg":
+                    env = {"XDG_DATA_HOME": str(case_root)}
+                else:
+                    env = {"HOME": str(case_root)}
+                base = case_root if name != "home" else case_root / ".local/share"
+                current = base / current_name
+                previous = base / previous_name
+                legacy = base / legacy_name
+                self.assertEqual(resolve_data_dir(env, windows=windows, home=case_root), current)
+                legacy.mkdir(parents=True)
+                self.assertEqual(resolve_data_dir(env, windows=windows, home=case_root), legacy)
+                previous.mkdir()
+                self.assertEqual(resolve_data_dir(env, windows=windows, home=case_root), previous)
+                current.mkdir()
+                self.assertEqual(resolve_data_dir(env, windows=windows, home=case_root), current)
+
     def run_children(self, linked=False, count=8, current_env=False):
         root = Path(tempfile.mkdtemp(prefix="venture-process-migrate-"))
         children = []

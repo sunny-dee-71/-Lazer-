@@ -149,6 +149,26 @@ TEST_CASE("Hidden library entries and Show hidden survive a settings round trip"
   CHECK(loaded.hidden == std::set<std::string>{"1234567890"});
   CHECK_FALSE(loaded.show_hidden);
 }
+TEST_CASE("vrSrc Base URI accepts HTTPS and survives settings round trips") {
+  Profile profile;
+  auto settings = library::Settings::load(profile.root);
+  CHECK(settings.vr_source_base_uri == "https://go.srcdl1.xyz/");
+  settings.vr_source_base_uri = "https://mirror.example/catalog/";
+  settings.save(profile.root);
+  CHECK(library::Settings::load(profile.root).vr_source_base_uri ==
+        settings.vr_source_base_uri);
+
+  for (const auto* invalid : {"", "http://mirror.example/", "https://",
+                              "https://user@mirror.example/", "https://mirror.example/?key=x"}) {
+    CHECK_FALSE(library::valid_vr_source_base_uri(invalid));
+    settings.vr_source_base_uri = invalid;
+    CHECK_THROWS(settings.save(profile.root));
+  }
+  paths::atomic_write(profile.root / "settings.json",
+                      Json{{"vrSourceBaseUri", "http://insecure.example/"}}.dump());
+  CHECK(library::Settings::load(profile.root).vr_source_base_uri ==
+        "https://go.srcdl1.xyz/");
+}
 TEST_CASE("SteamVR runtime manifests are recognised by path, link or contents") {
   CHECK(environment::steamvr_manifest("/home/u/.local/share/Steam/steamapps/common/SteamVR/steamxr_linux64.json", ""));
   CHECK(environment::steamvr_manifest("/home/u/.config/openxr/1/active_runtime.json /x/SteamVR/steamxr_linux64.json", ""));

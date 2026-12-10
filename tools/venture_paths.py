@@ -15,6 +15,8 @@ from typing import Mapping
 LEGACY_DATA_ENV = "QUESTPORT_DATA_DIR"  # rebrand: legacy branch interoperability
 LEGACY_WINDOWS_DIR = "QuestPort"  # rebrand: legacy data directory
 LEGACY_POSIX_DIR = "questport"  # rebrand: legacy data directory
+PREVIOUS_WINDOWS_DIR = "Venture"
+PREVIOUS_POSIX_DIR = "venture"
 LEGACY_POLICY_ENV = {
     "VENTURE_GPU_DEADLINE": "QUESTPORT_GPU_DEADLINE",  # rebrand: legacy main policy
     "VENTURE_GPU_POLICY_ADMITTED": "QUESTPORT_GPU_POLICY_ADMITTED",  # rebrand: legacy main policy
@@ -139,14 +141,16 @@ def data_dir(env: Mapping[str, str] | None = None, *, windows: bool | None = Non
     home = Path.home() if home is None else home
     if windows:
         base = Path(env.get("LOCALAPPDATA") or home / "AppData/Local")
-        current, legacy = base / "Venture", base / LEGACY_WINDOWS_DIR
+        current, previous, legacy = base / "Lazer", base / PREVIOUS_WINDOWS_DIR, base / LEGACY_WINDOWS_DIR
     else:
         xdg = Path(env.get("XDG_DATA_HOME", ""))
         base = xdg if xdg.is_absolute() else Path(env.get("HOME") or home) / ".local/share"
-        current, legacy = base / "venture", base / LEGACY_POSIX_DIR
-    # Tool provisioning follows the transition precedence even before either
-    # default exists; native startup alone owns the atomic migration.
-    return current if current.exists() else legacy
+        current, previous, legacy = base / "lazer", base / PREVIOUS_POSIX_DIR, base / LEGACY_POSIX_DIR
+    # Native startup owns migration; tools use an existing root until then.
+    for candidate in (current, previous, legacy):
+        if candidate.exists():
+            return candidate
+    return current
 
 
 if __name__ == "__main__":

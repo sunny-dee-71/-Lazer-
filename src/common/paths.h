@@ -9,6 +9,9 @@ fs::path data_dir();
 // Atomic default-directory migration; explicit roots make tests independent of
 // the owner's profile. Failure returns legacy without copying or deleting data.
 fs::path migrate_data_dir(const fs::path &current, const fs::path &legacy);
+// Tries the recent legacy location first, then an older one if it is absent.
+fs::path migrate_data_dir(const fs::path &current, const fs::path &legacy,
+                          const fs::path &older_legacy);
 fs::path executable();
 // UTF-8 <-> host path conversions that never throw. libc++ std::filesystem
 // throws runtime_error("locale not supported") for a byte string that is not

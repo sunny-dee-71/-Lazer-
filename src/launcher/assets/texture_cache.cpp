@@ -254,10 +254,13 @@ SDL_Texture *TextureCache::get(std::string_view id, float width) {
 }
 void TextureCache::load_full(const std::string &id) {
   auto file = directory_ / (id + ".image");
-  worker_.submit([this, id, file](std::stop_token) -> Worker::Completion {
+  const auto generation = generations_[id];
+  worker_.submit([this, id, file, generation](std::stop_token) -> Worker::Completion {
     try {
       auto image = fit_width(decode(paths::read(file, 20 * 1024 * 1024)), kFullWidth);
-      return [this, id, image] {
+      return [this, id, image, generation] {
+        if (generations_[id] != generation)
+          return;
         auto i = covers_.find(id);
         if (i == covers_.end())
           return;
@@ -289,6 +292,7 @@ void TextureCache::drain() {
 }
 void TextureCache::forget(std::string_view id) {
   const std::string key(id);
+  ++generations_[key];
   if (auto c = covers_.find(key); c != covers_.end()) {
     std::ranges::copy(c->second.levels, std::back_inserter(retired_));
     if (c->second.full)
@@ -300,16 +304,34 @@ void TextureCache::forget(std::string_view id) {
     ambient_.erase(a);
   }
   requested_.erase(key);
+  retry_after_.erase(key);
 }
 void TextureCache::request(const meta::Game &game, bool allow_network, std::string_view store_id) {
   // A Meta app id, or an import's package whose cover came from its APK or,
   // linked to its store listing, from the store.
   const std::string source = digits(game.id, 5) ? game.id : digits(store_id, 5) ? std::string(store_id) : std::string();
   if ((!digits(game.id, 5) && !paths::safe_package(game.id)) || covers_.contains(game.id) ||
-      !requested_.insert(game.id).second)
+      requested_.contains(game.id))
     return;
+  const auto now = std::chrono::steady_clock::now();
+  if (auto retry = retry_after_.find(game.id); retry != retry_after_.end()) {
+    if (now < retry->second)
+      return;
+    retry_after_.erase(retry);
+  }
+  requested_.insert(game.id);
   allow_network = allow_network && !source.empty();
-  worker_.submit([this, game, source, allow_network](std::stop_token stop) -> Worker::Completion {
+  const auto generation = generations_[game.id];
+  worker_.submit([this, game, source, allow_network, generation](std::stop_token stop) -> Worker::Completion {
+    auto retry = [this, id = game.id, generation]() -> Worker::Completion {
+      return [this, id, generation] {
+        if (generations_[id] != generation)
+          return;
+        requested_.erase(id);
+        retry_after_[id] = std::chrono::steady_clock::now() +
+                           std::chrono::seconds(30);
+      };
+    };
     try {
       auto file = directory_ / (game.id + ".image");
       auto no_cover = directory_ / (game.id + ".nocover");
@@ -345,12 +367,12 @@ void TextureCache::request(const meta::Game &game, bool allow_network, std::stri
       }
       if (bytes.empty()) {
         if (!allow_network)
-          return {};
+          return retry();
         auto uri = game.image;
         if (uri.empty())
           uri = meta::Store({}, stop).artwork(source).image;
         if (uri.empty())
-          return {};
+          return retry();
         bytes = http::get_image(uri, stop);
         (void)decode(bytes); // validate before caching
         paths::atomic_write(file, bytes);
@@ -364,7 +386,10 @@ void TextureCache::request(const meta::Game &game, bool allow_network, std::stri
       Image blur{std::make_shared<std::vector<uint8_t>>(blurred_thumbnail(
                      image.rgba->data(), image.w, image.h, kAmbientW, kAmbientH)),
                  kAmbientW, kAmbientH};
-      return [this, id = game.id, levels, source = image.w, blur] {
+      return [this, id = game.id, levels, source = image.w, blur, generation] {
+        if (generations_[id] != generation)
+          return;
+        retry_after_.erase(id);
         if (auto t = upload(renderer_, blur))
           ambient_[id] = t;
         Cover cover;
@@ -374,13 +399,22 @@ void TextureCache::request(const meta::Game &game, bool allow_network, std::stri
             cover.levels.push_back(t);
         if (!cover.levels.empty())
           covers_[id] = std::move(cover);
+        else {
+          requested_.erase(id);
+          retry_after_[id] = std::chrono::steady_clock::now() +
+                             std::chrono::seconds(30);
+        }
       };
     } catch (const std::runtime_error &e) {
       log::warn("artwork", "Application {}: {}", game.id, e.what());
-      return {};
+      if (stop.stop_requested())
+        return {};
+      return retry();
     } catch (...) {
       log::warn("artwork", "Could not load artwork for application {}.", game.id);
-      return {};
+      if (stop.stop_requested())
+        return {};
+      return retry();
     }
   });
 }

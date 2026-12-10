@@ -158,7 +158,7 @@ Handle handle(std::string_view url, std::stop_token *stop) {
   curl_easy_setopt(h.get(), CURLOPT_LOW_SPEED_LIMIT, 1L);
   curl_easy_setopt(h.get(), CURLOPT_LOW_SPEED_TIME, 60L);
   curl_easy_setopt(h.get(), CURLOPT_NOSIGNAL, 1L);
-  curl_easy_setopt(h.get(), CURLOPT_USERAGENT, "Venture/0.3 native");
+  curl_easy_setopt(h.get(), CURLOPT_USERAGENT, "Lazer/0.3 native");
   curl_easy_setopt(h.get(), CURLOPT_NOPROGRESS, 0L);
   curl_easy_setopt(
       h.get(), CURLOPT_XFERINFOFUNCTION,
@@ -211,7 +211,8 @@ void check(CURLcode code, std::stop_token stop) {
         "Network transfer failed ({}). Check your connection and retry.", curl_easy_strerror(code)));
 }
 std::string redirect(std::string_view from, const Response &r,
-                     bool (*allowed)(std::string_view) = allowed_delivery) {
+                     bool (*allowed)(std::string_view) = allowed_delivery,
+                     const char *outside = nullptr) {
   auto i = r.headers.find("location");
   if (i == r.headers.end())
     throw std::runtime_error("File redirect is missing its destination.");
@@ -224,8 +225,11 @@ std::string redirect(std::string_view from, const Response &r,
   std::string result = text ? text : "";
   curl_free(text);
   if (!allowed(result))
-    throw std::runtime_error(allowed == allowed_delivery ? "File redirect is outside Meta delivery domains."
-                                                         : "Update redirect is outside Venture's GitHub releases.");
+    throw std::runtime_error(
+        outside ? outside
+                : allowed == allowed_delivery
+                      ? "File redirect is outside Meta delivery domains."
+                      : "Update redirect is outside Lazer's GitHub releases.");
   // A credential in a Location must obey the same host restriction as the
   // initial request.
   for (auto &[key, value] : query(parse_url(result).query))
@@ -391,6 +395,36 @@ bool allowed_release(std::string_view url) {
   }
   return false;
 }
+bool allowed_rclone_release_url(std::string_view url) {
+  try {
+    auto u = parse_url(url);
+    if (u.scheme != "https" || !u.user.empty() || !u.password.empty() ||
+        (!u.port.empty() && u.port != "443"))
+      return false;
+    if (u.host == "release-assets.githubusercontent.com")
+      return u.path.starts_with("/github-production-release-asset/") &&
+             !u.query.empty();
+    if (u.host != "github.com" || !u.query.empty())
+      return false;
+    constexpr std::string_view prefix = "/rclone/rclone/releases/download/";
+    if (!std::string_view(u.path).starts_with(prefix))
+      return false;
+    auto remainder = std::string_view(u.path).substr(prefix.size());
+    const auto slash = remainder.find('/');
+    if (slash == remainder.npos)
+      return false;
+    const auto tag = remainder.substr(0, slash);
+    static const std::regex tag_pattern(R"(v[0-9]+\.[0-9]+\.[0-9]+)");
+    if (!std::regex_match(tag.begin(), tag.end(), tag_pattern))
+      return false;
+    const auto name = remainder.substr(slash + 1);
+    const auto base = "rclone-" + std::string(tag) + "-";
+    return name == base + "windows-amd64.zip" ||
+           name == base + "linux-amd64.zip";
+  } catch (...) {
+  }
+  return false;
+}
 bool allowed_delivery(std::string_view url) {
   try {
     auto u = parse_url(url);
@@ -442,7 +476,7 @@ Response get_meta(std::string_view url, const Fields &headers,
   return memory(url, nullptr, 4 * 1024 * 1024, stop, headers);
 }
 Response get_latest_release(std::stop_token stop) {
-  return memory("https://api.github.com/repos/Villagers654/Venture/releases/latest", nullptr, 1024 * 1024, stop,
+  return memory("https://api.github.com/repos/sunny-dee-71/LazerVr/releases/latest", nullptr, 1024 * 1024, stop,
                 {{"Accept", "application/vnd.github+json"}});
 }
 Response get_oculusdb_package(std::string_view package, std::stop_token stop) {
@@ -569,12 +603,35 @@ void download(std::string url, const fs::path &dest, uint64_t expected,
 void download_release(std::string url, const fs::path &dest, uint64_t expected,
                       std::stop_token stop, const Progress &progress) {
   fetch_file(std::move(url), dest, expected, stop, progress, allowed_release,
-             "Update URL is outside Venture's GitHub releases.");
+             "Update URL is outside Lazer's GitHub releases.");
+}
+void download_rclone_release(std::string url, const fs::path &dest,
+                             uint64_t expected, std::stop_token stop,
+                             const Progress &progress) {
+  fetch_file(std::move(url), dest, expected, stop, progress,
+             allowed_rclone_release_url,
+             "Download URL is outside the official rclone release.");
+}
+Response get_latest_rclone_release(std::stop_token stop) {
+  return memory("https://api.github.com/repos/rclone/rclone/releases/latest",
+                nullptr, 4 * 1024 * 1024, stop,
+                {{"Accept", "application/vnd.github+json"}});
+}
+std::string get_rclone_license(std::string_view tag, std::stop_token stop) {
+  static const std::regex tag_pattern(R"(v[0-9]+\.[0-9]+\.[0-9]+)");
+  if (!std::regex_match(tag.begin(), tag.end(), tag_pattern))
+    throw std::runtime_error("Invalid rclone release tag.");
+  const auto url = "https://raw.githubusercontent.com/rclone/rclone/" +
+                   std::string(tag) + "/COPYING";
+  auto response = memory(url, nullptr, 64 * 1024, stop);
+  if (response.status != 200 || response.body.empty())
+    throw std::runtime_error("Could not fetch the rclone license.");
+  return response.body;
 }
 std::string get_release_text(std::string url, std::stop_token stop) {
   for (int i = 0; i < 8; ++i) {
     if (!allowed_release(url))
-      throw std::runtime_error("Update URL is outside Venture's GitHub releases.");
+      throw std::runtime_error("Update URL is outside Lazer's GitHub releases.");
     auto r = memory(url, nullptr, 1024 * 1024, stop);
     if (redirected(r.status)) {
       url = redirect(url, r, allowed_release);
@@ -679,7 +736,8 @@ void fetch_file(std::string url, const fs::path &dest, uint64_t expected, std::s
       throw std::runtime_error(sink.error);
     check(code, stop);
     if (redirected(r.status)) {
-      url = redirect(url, r, allowed);
+      url = redirect(url, r, allowed,
+                     allowed == allowed_rclone_release_url ? outside : nullptr);
       continue;
     }
     if (!sink.opened || !sink.done || (sink.total && sink.done != sink.total) ||

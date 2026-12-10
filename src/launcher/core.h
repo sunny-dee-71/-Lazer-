@@ -28,6 +28,9 @@ namespace venture::import {
 class Source;
 }
 namespace venture::launcher {
+namespace vr_source {
+struct Game;
+}
 // The message shown for the exception being handled.
 std::string exception_text();
 struct AccountView {
@@ -69,7 +72,7 @@ public:
   // The owning account a Play/Install on this game uses: the user's pick, else
   // the active account if it owns the game, else the first usable owner.
   std::string owner_for(std::string_view app_id) const;
-  // The account Play asks for: the one picked with Play as, else none, so
+  // The account Play asks for: an explicit launch choice, else none, so
   // launch_choice takes a usable owner, the active account, or no account.
   std::string play_key(std::string_view app_id) const;
   const AccountView *account(std::string_view key) const;
@@ -162,6 +165,7 @@ protected:
   std::map<std::string, std::string> addon_errors_;
   std::set<std::string> addons_pending_;
   std::map<std::string, std::string> owner_pick_; // app id -> account key
+  std::map<std::string, std::string> play_pick_; // app id -> launch account key or "local"
   struct Running {
     Process process;
     fs::path log,     // the runtime's own log (--log)
@@ -352,11 +356,17 @@ protected:
   std::vector<meta::Game> visible_games() const;
   // Meta lists a newer build than the installed one (needs the game's details).
   bool update_available(std::string_view id) const;
+  void set_vr_source_catalog(const std::vector<vr_source::Game>& games);
+  void install_vr_source(std::string_view package);
 
   // Whether this process keeps the persistent download queue (see start()).
   bool owns_download_queue() const { return queue_lock_ != nullptr; }
 
 private:
+  struct VrSourceRelease {
+    std::string name, hash;
+  };
+  std::map<std::string, VrSourceRelease> vr_source_catalog_;
   bool started_ = false, stopped_ = false;
   std::unique_ptr<FileLock> queue_lock_;
 };

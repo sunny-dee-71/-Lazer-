@@ -270,6 +270,8 @@ Json Plan::json() const {
     plan["assetCatalog"] = "unavailable";
   if (local)
     plan["source"] = "import";
+  if (!vr_source_hash.empty())
+    plan["vrSourceHash"] = vr_source_hash;
   if (local && digits(store_app_id, 5) && store_app_id != app_id)
     plan["storeAppId"] = store_app_id;
   else if (local && store_link_removed)
@@ -486,6 +488,7 @@ Plan parse_plan(const Json &j) {
   Plan p{str(j, "appId"),   str(j, "binaryId"),    str(j, "package"),
          str(j, "version"), str(j, "versionCode"), {}};
   p.local = str(j, "source") == "import" && p.binary_id.empty();
+  p.vr_source_hash = str(j, "vrSourceHash");
   if (p.local && p.app_id.empty())
     p.app_id = p.package;
   if (p.version_code.empty())
@@ -493,6 +496,11 @@ Plan parse_plan(const Json &j) {
   if ((p.local ? !digits(p.app_id, 5) && p.app_id != p.package
                : !digits(p.app_id, 5) || !digits(p.binary_id)) ||
       !paths::safe_package(p.package) || !digits(p.version_code) ||
+      (!p.vr_source_hash.empty() &&
+       (p.vr_source_hash.size() != 32 ||
+        !std::ranges::all_of(p.vr_source_hash, [](unsigned char c) {
+          return std::isxdigit(c) != 0;
+        }))) ||
       !field(j, "files").is_array() ||
       (j.contains("assetCatalog") && j["assetCatalog"] != "unavailable"))
     throw std::runtime_error("Invalid installation plan.");
