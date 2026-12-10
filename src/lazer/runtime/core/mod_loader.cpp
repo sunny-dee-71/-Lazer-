@@ -14,8 +14,10 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <stop_token>
 #include <thread>
@@ -30,9 +32,20 @@
 
 namespace venture {
 namespace {
+struct LoadedFridaScript {
+  std::string name;
+  std::string path;
+  FridaScriptBackend::Handle handle{};
+  std::optional<bool> enabled;
+};
+
 struct RuntimeMod {
   mods::Manifest manifest;
   fs::path file;
+  std::vector<mods::FridaScript> frida_scripts;
+  std::vector<LoadedFridaScript> loaded_frida_scripts;
+  FridaScriptBackend* frida_backend{};
+  std::string frida_error;
   Json saved;
   std::vector<LazerModuleV2> modules;
   std::vector<std::string> registered_modules;
@@ -50,6 +63,11 @@ std::vector<std::unique_ptr<RuntimeMod>>& loaded_mods() {
 std::jthread& settings_watcher() {
   static std::jthread watcher;
   return watcher;
+}
+
+FridaScriptBackend*& configured_frida_backend() {
+  static FridaScriptBackend* backend{};
+  return backend;
 }
 
 const Json& mod_state(const library::Settings& settings, std::string_view package,
@@ -234,6 +252,110 @@ void disable_module(RuntimeMod& runtime, const LazerModuleV2& registered) {
             runtime.manifest.name);
 }
 
+void set_frida_script_enabled(RuntimeMod& runtime, LoadedFridaScript& script,
+                              bool enabled) {
+  if ((script.enabled && *script.enabled == enabled) ||
+      !runtime.frida_backend)
+    return;
+  std::string error;
+  if (!runtime.frida_backend->set_enabled(runtime.manifest.id, script.handle,
+                                          enabled, error)) {
+    log::error("mod", "{} failed to {} Frida script '{}': {}",
+               runtime.manifest.name, enabled ? "enable" : "disable",
+               script.name,
+               error.empty() ? "backend returned no error details" : error);
+    return;
+  }
+  script.enabled = enabled;
+  log::info("mod", "{} {} Frida script '{}'.", runtime.manifest.name,
+            enabled ? "enabled" : "disabled", script.name);
+}
+
+void load_frida_scripts(RuntimeMod& runtime) {
+  if (!runtime.manifest.frida.enabled) return;
+  if (!runtime.frida_error.empty()) return;
+  auto* backend = configured_frida_backend();
+  if (!backend) {
+    log::warn("mod",
+              "{} declares Frida scripts, but no Frida JavaScript runtime backend is configured.",
+              runtime.manifest.name);
+    return;
+  }
+  runtime.frida_backend = backend;
+  for (std::size_t i = 0; i < runtime.frida_scripts.size(); ++i) {
+    const auto& script = runtime.frida_scripts[i];
+    const auto& config = runtime.manifest.frida.scripts[i];
+    const auto& saved_enabled =
+        field(field(runtime.saved, "fridaScripts"), config.path);
+    const bool should_enable =
+        saved_enabled.is_boolean() ? saved_enabled.get<bool>() : config.enabled;
+    std::string source;
+    if (script.embedded_source) {
+      source = *script.embedded_source;
+    } else {
+      std::error_code ec;
+      const auto size = fs::file_size(script.file, ec);
+      if (ec || size > 4 * 1024 * 1024) {
+        log::error("mod", "{} could not read Frida script '{}'.",
+                   runtime.manifest.name, script.name);
+        continue;
+      }
+      std::ifstream input(script.file, std::ios::binary);
+      source.resize(static_cast<std::size_t>(size));
+      input.read(source.data(), static_cast<std::streamsize>(size));
+      if (!input.is_open() ||
+          input.gcount() != static_cast<std::streamsize>(size)) {
+        log::error("mod", "{} could not read Frida script '{}'.",
+                   runtime.manifest.name, script.name);
+        continue;
+      }
+    }
+    if (source.size() > 4 * 1024 * 1024) {
+      log::error("mod", "{} Frida script '{}' exceeds the size limit.",
+                 runtime.manifest.name, script.name);
+      continue;
+    }
+    FridaScriptBackend::Handle handle{};
+    std::string error;
+    if (!backend->load(runtime.manifest.id, script.name, source, handle,
+                       error)) {
+      log::error("mod", "{} failed to load Frida script '{}': {}",
+                 runtime.manifest.name, script.name,
+                 error.empty() ? "backend returned no error details" : error);
+      continue;
+    }
+    runtime.loaded_frida_scripts.push_back(
+        {script.name, config.path, handle, std::nullopt});
+    auto& loaded = runtime.loaded_frida_scripts.back();
+    log::info("mod", "{} loaded Frida script '{}'.", runtime.manifest.name,
+              script.name);
+    set_frida_script_enabled(runtime, loaded, should_enable);
+  }
+}
+
+void unload_frida_scripts(RuntimeMod& runtime) {
+  auto* backend = runtime.frida_backend;
+  if (!backend && !runtime.loaded_frida_scripts.empty()) {
+    log::error("mod", "{} has loaded Frida scripts but its backend is no longer configured.",
+               runtime.manifest.name);
+    return;
+  }
+  for (auto script = runtime.loaded_frida_scripts.rbegin();
+       script != runtime.loaded_frida_scripts.rend(); ++script) {
+    set_frida_script_enabled(runtime, *script, false);
+    std::string error;
+    if (!backend->unload(runtime.manifest.id, script->handle, error)) {
+      log::error("mod", "{} failed to unload Frida script '{}': {}",
+                 runtime.manifest.name, script->name,
+                 error.empty() ? "backend returned no error details" : error);
+    } else {
+      log::info("mod", "{} unloaded Frida script '{}'.",
+                runtime.manifest.name, script->name);
+    }
+  }
+  runtime.loaded_frida_scripts.clear();
+}
+
 void update_module_settings(RuntimeMod& runtime, const Json& next) {
   for (const auto& registered : runtime.modules) {
     const auto* declared = find_module(runtime, registered.module_id);
@@ -255,6 +377,17 @@ void update_module_settings(RuntimeMod& runtime, const Json& next) {
           setting_changed(registered, *declared, id, next);
       }
     }
+  }
+  for (auto& script : runtime.loaded_frida_scripts) {
+    const auto config = std::ranges::find_if(
+        runtime.manifest.frida.scripts,
+        [&](const auto& candidate) { return candidate.path == script.path; });
+    if (config == runtime.manifest.frida.scripts.end()) continue;
+    const auto& saved_enabled =
+        field(field(next, "fridaScripts"), config->path);
+    const bool should_enable =
+        saved_enabled.is_boolean() ? saved_enabled.get<bool>() : config->enabled;
+    set_frida_script_enabled(runtime, script, should_enable);
   }
   runtime.saved = next;
 }
@@ -360,11 +493,20 @@ void load_mod(RuntimeMod& runtime) {
 
   log::info("mod", "Loaded {} v{} for {}.", runtime.manifest.name,
             runtime.manifest.version, process_config().package);
+  load_frida_scripts(runtime);
 #else
   (void)runtime;
 #endif
 }
 }  // namespace
+
+void configure_frida_script_backend(FridaScriptBackend* backend) {
+  if (!loaded_mods().empty()) {
+    log::error("mod", "Frida script backend configuration must happen before game mods load.");
+    return;
+  }
+  configured_frida_backend() = backend;
+}
 
 void load_game_mods() {
   auto& loaded = loaded_mods();
@@ -384,17 +526,28 @@ void load_game_mods() {
                 process_config().package);
       continue;
     }
+    if (!found.frida_error.empty())
+      log::error("mod", "{} Frida scripts are invalid: {}",
+                 found.manifest->name, found.frida_error);
     const Json& state =
         mod_state(settings, process_config().package, found.manifest->id);
     if (!enabled(state)) continue;
     auto runtime = std::make_unique<RuntimeMod>();
     runtime->manifest = std::move(*found.manifest);
     runtime->file = std::move(found.file);
+    runtime->frida_scripts = std::move(found.frida_scripts);
+    runtime->frida_error = std::move(found.frida_error);
     runtime->saved = state;
-    load_mod(*runtime);
+    if (runtime->manifest.binary.empty()) {
+      load_frida_scripts(*runtime);
+    } else {
+      load_mod(*runtime);
+    }
+    bool keep_runtime = !runtime->loaded_frida_scripts.empty();
 #ifdef _WIN32
-    if (runtime->handle) loaded.push_back(std::move(runtime));
+    keep_runtime |= runtime->handle != nullptr;
 #endif
+    if (keep_runtime) loaded.push_back(std::move(runtime));
   }
   if (!loaded.empty()) {
     std::promise<void> started;
@@ -413,6 +566,7 @@ void unload_game_mods() {
   }
   auto& loaded = loaded_mods();
   for (auto mod = loaded.rbegin(); mod != loaded.rend(); ++mod) {
+    unload_frida_scripts(**mod);
 #ifdef _WIN32
     if ((*mod)->handle) {
       for (auto module = (*mod)->modules.rbegin();
