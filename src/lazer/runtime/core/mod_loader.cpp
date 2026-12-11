@@ -357,24 +357,35 @@ void unload_frida_scripts(RuntimeMod& runtime) {
 }
 
 void update_module_settings(RuntimeMod& runtime, const Json& next) {
-  for (const auto& registered : runtime.modules) {
-    const auto* declared = find_module(runtime, registered.module_id);
-    if (!declared) continue;
-    const bool was_enabled = module_enabled(runtime.saved, registered.module_id);
-    const bool is_enabled = module_enabled(next, registered.module_id);
-    if (was_enabled && !is_enabled) {
-      disable_module(runtime, registered);
-    } else if (!was_enabled && is_enabled) {
-      enable_module(runtime, registered, next);
-    } else if (is_enabled && registered.on_setting_changed) {
-      const Json before = setting_values(runtime, *declared);
-      const Json after = lazer::mods::module_values(
-          *declared, field(field(next, "modules"), declared->id));
-      for (std::uint32_t i = 0; i < registered.setting_count; ++i) {
-        const auto id = std::string_view(registered.setting_ids[i]);
-        const auto* setting = find_setting(*declared, id);
-        if (setting && before.at(setting->id) != after.at(setting->id))
-          setting_changed(registered, *declared, id, next);
+  const bool was_mod_enabled = enabled(runtime.saved, false);
+  const bool is_mod_enabled = enabled(next, false);
+  if (was_mod_enabled != is_mod_enabled) {
+    for (const auto& registered : runtime.modules) {
+      if (is_mod_enabled)
+        enable_module(runtime, registered, next);
+      else
+        disable_module(runtime, registered);
+    }
+  } else if (is_mod_enabled) {
+    for (const auto& registered : runtime.modules) {
+      const auto* declared = find_module(runtime, registered.module_id);
+      if (!declared) continue;
+      const bool was_enabled = module_enabled(runtime.saved, registered.module_id);
+      const bool is_enabled = module_enabled(next, registered.module_id);
+      if (was_enabled && !is_enabled) {
+        disable_module(runtime, registered);
+      } else if (!was_enabled && is_enabled) {
+        enable_module(runtime, registered, next);
+      } else if (is_enabled && registered.on_setting_changed) {
+        const Json before = setting_values(runtime, *declared);
+        const Json after = lazer::mods::module_values(
+            *declared, field(field(next, "modules"), declared->id));
+        for (std::uint32_t i = 0; i < registered.setting_count; ++i) {
+          const auto id = std::string_view(registered.setting_ids[i]);
+          const auto* setting = find_setting(*declared, id);
+          if (setting && before.at(setting->id) != after.at(setting->id))
+            setting_changed(registered, *declared, id, next);
+        }
       }
     }
   }
@@ -387,10 +398,13 @@ void update_module_settings(RuntimeMod& runtime, const Json& next) {
         field(field(next, "fridaScripts"), config->path);
     const bool should_enable =
         saved_enabled.is_boolean() ? saved_enabled.get<bool>() : config->enabled;
-    set_frida_script_enabled(runtime, script, should_enable);
+    set_frida_script_enabled(runtime, script,
+                             is_mod_enabled && should_enable);
   }
   runtime.saved = next;
 }
+
+void sync_loaded_mods(const library::Settings& settings);
 
 void watch_settings(std::stop_token stop, fs::path data,
                     std::promise<void> started) {
@@ -430,11 +444,7 @@ void watch_settings(std::stop_token stop, fs::path data,
     if (have_snapshot && current_contents == last_contents) continue;
     try {
       const auto settings = library::Settings::load(data);
-      for (auto& runtime : loaded_mods())
-        update_module_settings(
-            *runtime,
-            mod_state(settings, process_config().package,
-                      runtime->manifest.id));
+      sync_loaded_mods(settings);
       last_contents = std::move(current_contents);
       have_snapshot = true;
       last_parse_error.clear();
@@ -497,6 +507,50 @@ void load_mod(RuntimeMod& runtime) {
 #else
   (void)runtime;
 #endif
+}
+
+void sync_loaded_mods(const library::Settings& settings) {
+  const auto found_mods = lazer::mods::scan(
+      lazer::mods::dll_mods_dir(paths::data_dir(), process_config().package));
+  for (auto& found : found_mods) {
+    if (!found.manifest ||
+        found.manifest->package != process_config().package)
+      continue;
+    const auto& id = found.manifest->id;
+    const Json& state =
+        mod_state(settings, process_config().package, id);
+    const bool desired = enabled(state, false);
+    auto& loaded = loaded_mods();
+    auto runtime = std::ranges::find_if(
+        loaded, [&](const auto& item) {
+          return item->manifest.id == id;
+        });
+    if (runtime == loaded.end()) {
+      if (!desired) continue;
+      auto next = std::make_unique<RuntimeMod>();
+      next->manifest = std::move(*found.manifest);
+      next->file = std::move(found.file);
+      next->frida_scripts = std::move(found.frida_scripts);
+      next->frida_error = std::move(found.frida_error);
+      next->saved = state;
+      if (next->manifest.binary.empty())
+        load_frida_scripts(*next);
+      else
+        load_mod(*next);
+      bool keep_runtime = !next->loaded_frida_scripts.empty();
+#ifdef _WIN32
+      keep_runtime |= next->handle != nullptr;
+#endif
+      if (keep_runtime) {
+        for (const auto& module : next->modules)
+          if (module_enabled(next->saved, module.module_id))
+            enable_module(*next, module, next->saved);
+        loaded.push_back(std::move(next));
+      }
+      continue;
+    }
+    update_module_settings(**runtime, state);
+  }
 }
 }  // namespace
 

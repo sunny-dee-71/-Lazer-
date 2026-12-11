@@ -91,7 +91,7 @@ private:
   std::string toast_;         // notice_ as currently shown
   double toast_since_ = 0;    // ImGui time it appeared
   std::set<std::string> log_open_; // games whose runtime log is expanded
-  enum class GameTab { about, changelog, addons, mods, controls, settings };
+  enum class GameTab { about, changelog, addons, mods, modules, controls, settings };
   enum class ViewTransition { none, page, forward, back };
   int page_ = 0, sort_ = 1;
   bool updates_only_ = false;
@@ -290,6 +290,7 @@ private:
   // The Mods tab: what it shows of the game's mods, read again after a change
   // (mods_generation_), for another game, or every few seconds.
   void draw_game_mods(const meta::Game &game, float width);
+  void draw_game_modules(const meta::Game &game, float width);
   struct ModsView {
     std::string game;
     std::uint64_t generation = ~0ull;
