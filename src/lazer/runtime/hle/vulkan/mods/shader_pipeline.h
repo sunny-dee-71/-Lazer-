@@ -20,7 +20,7 @@ class AlwaysVisibleShaderPipelines {
                                bool prepare_variants = false) {
     if (!count || !info) return;
 
-    const auto rules = mods::shader_overrides();
+    const auto rules = lazer::mods::shader_overrides();
     std::vector<Match> matches;
     for (std::uint32_t i = 0; i < count; ++i) {
       float strength = 0.0f;
@@ -35,7 +35,7 @@ class AlwaysVisibleShaderPipelines {
         for (const auto& rule : rules)
           if (rule.always_visible && rule.entry_point == stage.pName)
             strength = std::max(strength, rule.depth_bias_strength);
-        if (prepare_variants && mods::is_shader_target(stage.pName))
+        if (prepare_variants && lazer::mods::is_shader_target(stage.pName))
           strength = std::max(strength, 1.0f);
       }
       if (strength > 0.0f) matches.push_back({i, strength, built_in_target});

@@ -21,7 +21,7 @@ std::mutex variants_mutex;
 std::map<std::pair<VkDevice, VkPipeline>, VisibleVariant> variants;
 }  // namespace
 
-bool has_targets() { return mods::has_shader_targets(); }
+bool has_targets() { return lazer::mods::has_shader_targets(); }
 
 void prepare(VkDevice device, VkPipelineCache cache, std::uint32_t count,
              const VkGraphicsPipelineCreateInfo* info,
@@ -51,7 +51,7 @@ void prepare(VkDevice device, VkPipelineCache cache, std::uint32_t count,
          stage_index < info[index].stageCount; ++stage_index) {
       const auto& stage = info[index].pStages[stage_index];
       if (stage.stage == VK_SHADER_STAGE_FRAGMENT_BIT && stage.pName &&
-          mods::is_shader_target(stage.pName) &&
+          lazer::mods::is_shader_target(stage.pName) &&
           std::ranges::find(value.entry_points, stage.pName) ==
               value.entry_points.end())
         value.entry_points.emplace_back(stage.pName);
@@ -78,12 +78,12 @@ void prepare(VkDevice device, VkPipelineCache cache, std::uint32_t count,
 }
 
 VkPipeline resolve(VkDevice device, VkPipeline pipeline) {
-  if (!mods::has_active_shader_overrides()) return pipeline;
+  if (!lazer::mods::has_active_shader_overrides()) return pipeline;
   std::lock_guard lock(variants_mutex);
   const auto found = variants.find({device, pipeline});
   if (found == variants.end()) return pipeline;
   return std::ranges::any_of(found->second.entry_points, [](const auto& name) {
-           return mods::has_shader_override(name);
+           return lazer::mods::has_shader_override(name);
          })
              ? found->second.pipeline
              : pipeline;

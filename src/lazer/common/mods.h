@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace venture::mods {
+namespace venture::lazer::mods {
 enum class SettingType { dropdown, slider, toggle, keybind };
 struct Choice {
   std::string id, label;
@@ -89,4 +89,4 @@ bool remove_shader_override(std::string_view owner,
 void remove_shader_overrides(std::string_view owner);
 std::vector<ShaderOverride> shader_overrides();
 bool valid_id(std::string_view id);
-}  // namespace venture::mods
+}  // namespace venture::lazer::mods

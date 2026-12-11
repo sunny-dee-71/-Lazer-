@@ -12,6 +12,7 @@
 #include "common/file_ops.h"
 #include "common/rclone.h"
 #include "common/saves_migration.h"
+#include "lazer/common/mods.h"
 #include "hle/ovrplatform/broker.h"
 #include "common/log.h"
 #include <algorithm>
@@ -697,6 +698,18 @@ void App::take_import_picks() {
   for (auto &[id, obb, file] : mod_picks)
     action([&] {
       if (!obb.empty()) return replace_obb(id, obb, file);
+      if (file.extension() == ".dll") {
+        const auto install = installed_package(id);
+        if (!install)
+          throw std::runtime_error(i18n::tr("Install this game first."));
+        const auto folder = lazer::mods::dll_mods_dir(data_, install->plan.package);
+        fs::create_directories(folder);
+        fs::copy_file(file, folder / file.filename(),
+                      fs::copy_options::overwrite_existing);
+        ++mods_generation_;
+        notice_ = i18n::tr("DLL mod added.");
+        return;
+      }
       if (!add_mod_file(file, id))
         throw std::runtime_error(i18n::trf("No mod of this game takes {0}.", paths::utf8(file.filename())));
     });
@@ -707,7 +720,21 @@ void App::take_dropped(const fs::path &file) {
   bool taken = false, failed = false;
   try {
     std::error_code ec;
-    taken = fs::is_regular_file(file, ec) && add_mod_file(file, shown);
+    if (fs::is_regular_file(file, ec) && file.extension() == ".dll" &&
+        !shown.empty()) {
+      const auto install = installed_package(shown);
+      if (install) {
+        const auto folder = lazer::mods::dll_mods_dir(data_, install->plan.package);
+        fs::create_directories(folder);
+        fs::copy_file(file, folder / file.filename(),
+                      fs::copy_options::overwrite_existing);
+        ++mods_generation_;
+        notice_ = i18n::tr("DLL mod added.");
+        taken = true;
+      }
+    }
+    if (!taken)
+      taken = fs::is_regular_file(file, ec) && add_mod_file(file, shown);
   } catch (...) {
     error(exception_text());
     failed = true;

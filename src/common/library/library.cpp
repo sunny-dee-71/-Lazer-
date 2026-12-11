@@ -947,7 +947,9 @@ Settings Settings::load(const fs::path &data) {
   if (const auto &games_display = field(j, "gameDisplay"); games_display.is_object())
     for (const auto &[id, value] : games_display.items())
       if (auto d = display_from_json(value, true); d != game_display_defaults()) s.game_display[id] = d;
-  // DLL-MODS: keep persistence validation in the feature module.
+  if (const auto &game_mods = field(j, "gameMods"); game_mods.is_object())
+    for (const auto &[package, state] : game_mods.items())
+      s.game_mods.emplace(package, state);
   if (const auto &layers = field(j, "vulkanLayers"); layers.is_array())
     for (const auto &layer : layers)
       if (layer.is_string() && !layer.get<std::string>().empty() &&
@@ -1036,7 +1038,7 @@ void Settings::save(const fs::path &data) const {
   for (const auto &[id, d] : game_display)
     if (d != game_display_defaults()) games_display[id] = display_to_json(d);
   if (!games_display.empty()) j["gameDisplay"] = std::move(games_display);
-  // DLL-MODS: serialize feature-owned settings.
+  if (!game_mods.empty()) j["gameMods"] = game_mods;
   if (!vulkan_layers.empty()) j["vulkanLayers"] = vulkan_layers;
   if (!libraries.empty()) {
     Json folders = Json::array();

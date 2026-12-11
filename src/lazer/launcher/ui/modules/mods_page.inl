@@ -26,7 +26,7 @@ void App::draw_mods(const fs::path& install, const std::string& app_id,
   const auto& installed_dlls = modules_tab_->installed(data_, package);
 
   ImGui::PushID(package.c_str());
-  std::vector<const mods::Installed*> ordered_mods;
+  std::vector<const lazer::mods::Installed*> ordered_mods;
   ordered_mods.reserve(installed_dlls.size());
   for (const auto& installed : installed_dlls)
     ordered_mods.push_back(&installed);
@@ -147,7 +147,7 @@ void App::draw_mods(const fs::path& install, const std::string& app_id,
     if (button("Open mods folder##mods", icons::folder, Tone::secondary,
                {button_width("Open mods folder", icons::folder), s(38)}))
       action([&] {
-        auto folder = mods::dll_mods_dir(data_, package);
+        auto folder = lazer::mods::dll_mods_dir(data_, package);
         fs::create_directories(folder);
         open_folder(folder);
         modules_tab_->invalidate(package);

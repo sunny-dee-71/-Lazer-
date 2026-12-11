@@ -2122,10 +2122,12 @@ void Core::launch_game(std::string_view id, std::string_view requested,
         }
         bool success = false;
         action([&] {
-          auto valid = broker->handle(Json{{"op", "validate"}});
-          if (number(valid, "error") != 0)
-            throw std::runtime_error(
-                i18n::tr("Account changed while the game was starting. Try again."));
+          if (broker) {
+            auto valid = broker->handle(Json{{"op", "validate"}});
+            if (number(valid, "error") != 0)
+              throw std::runtime_error(
+                  i18n::tr("Account changed while the game was starting. Try again."));
+          }
           if (catalog) {
             if (!std::ranges::contains(settings_.roots(), root) ||
                 paths::game_dir(root, catalog->package, catalog->folder()) !=

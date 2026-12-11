@@ -1,8 +1,10 @@
 #pragma once
 #include "common/controls.h"
+#include "common/json.h"
 #include "common/meta/store.h"
 #include "common/meta/accounts.h"
 #include "common/library/display.h"
+#include <map>
 #include <set>
 namespace venture::library {
 struct Install {
@@ -238,7 +240,9 @@ struct Settings {
   // own, by app id (its Settings tab); a game's empty choices follow the global ones.
   DisplaySettings display;
   std::map<std::string, DisplaySettings> game_display;
-  // DLL-MODS: persisted per-game mod and module state.
+  // Persisted state for the optional DLL-mod runtime; kept separate from
+  // the Quest mod manager's settings.
+  std::map<std::string, Json> game_mods;
   bool runtime_override() const;
   // `games` first, then the other library folders.
   std::vector<fs::path> roots() const;

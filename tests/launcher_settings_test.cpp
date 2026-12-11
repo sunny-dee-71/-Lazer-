@@ -92,6 +92,26 @@ TEST_CASE("Controls are saved globally and per game, and the old menu setting mi
   paths::atomic_write(profile.root / "settings.json", Json{{"menuButton", 1}, {"controls", Json::object()}}.dump());
   CHECK(library::Settings::load(profile.root).controls.empty());
 }
+TEST_CASE("DLL mod settings survive a settings round trip") {
+  Profile profile;
+  const Json mod_state{
+      {"enabled", true},
+      {"modules", {{"graphics", {{"quality", "high"}}}}},
+      {"fridaScripts", {{"scripts/overlay.js", false}}}};
+  paths::atomic_write(
+      profile.root / "settings.json",
+      Json{{"gameMods", {{"com.example.game", {{"example.mod", mod_state}}}}}}
+          .dump());
+
+  auto settings = library::Settings::load(profile.root);
+  REQUIRE(settings.game_mods.contains("com.example.game"));
+  CHECK(settings.game_mods.at("com.example.game")["example.mod"] == mod_state);
+
+  settings.save(profile.root);
+  const auto saved = paths::read_json(profile.root / "settings.json");
+  CHECK(saved["gameMods"]["com.example.game"]["example.mod"] == mod_state);
+  CHECK(library::Settings::load(profile.root).game_mods == settings.game_mods);
+}
 TEST_CASE("Gear VR controls and the emulated headset are saved globally and per game") {
   Profile profile;
   auto settings = library::Settings::load(profile.root);

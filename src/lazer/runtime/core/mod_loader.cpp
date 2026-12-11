@@ -40,9 +40,9 @@ struct LoadedFridaScript {
 };
 
 struct RuntimeMod {
-  mods::Manifest manifest;
+  lazer::mods::Manifest manifest;
   fs::path file;
-  std::vector<mods::FridaScript> frida_scripts;
+  std::vector<lazer::mods::FridaScript> frida_scripts;
   std::vector<LoadedFridaScript> loaded_frida_scripts;
   FridaScriptBackend* frida_backend{};
   std::string frida_error;
@@ -87,23 +87,23 @@ bool module_enabled(const Json& state, std::string_view id) {
   return enabled(field(field(state, "modules"), id), true);
 }
 
-const mods::Module* find_module(const RuntimeMod& runtime, std::string_view id) {
+const lazer::mods::Module* find_module(const RuntimeMod& runtime, std::string_view id) {
   const auto found = std::ranges::find_if(
       runtime.manifest.modules,
       [&](const auto& module) { return module.id == id; });
   return found == runtime.manifest.modules.end() ? nullptr : &*found;
 }
 
-const mods::Setting* find_setting(const mods::Module& module,
+const lazer::mods::Setting* find_setting(const lazer::mods::Module& module,
                                   std::string_view id) {
   const auto found = std::ranges::find_if(
       module.settings, [&](const auto& setting) { return setting.id == id; });
   return found == module.settings.end() ? nullptr : &*found;
 }
 
-Json setting_values(const RuntimeMod& runtime, const mods::Module& module) {
+Json setting_values(const RuntimeMod& runtime, const lazer::mods::Module& module) {
   const auto& values = field(field(runtime.saved, "modules"), module.id);
-  return mods::module_values(module, values);
+  return lazer::mods::module_values(module, values);
 }
 
 int register_module(void* context, const LazerModuleV2* module) {
@@ -150,7 +150,7 @@ int register_module(void* context, const LazerModuleV2* module) {
     target_names.emplace_back(shader_targets[i]);
   }
   for (const auto target : target_names)
-    if (!mods::declare_shader_target(target)) return 4;
+    if (!lazer::mods::declare_shader_target(target)) return 4;
 
   runtime.registered_modules.emplace_back(module->module_id);
   runtime.modules.push_back(*module);
@@ -169,7 +169,7 @@ int add_esp_shader(void* context, const char* module_id,
   if (std::ranges::find(runtime.registered_modules, module_id) ==
       runtime.registered_modules.end())
     return 2;
-  if (!mods::register_shader_override(shader_owner(runtime, module_id),
+  if (!lazer::mods::register_shader_override(shader_owner(runtime, module_id),
                                       shader_name, true, 1.0f))
     return 3;
   log::info("mod", "{} registered always-visible shader rule '{}' in module '{}'.",
@@ -184,7 +184,7 @@ int remove_esp_shader(void* context, const char* module_id,
   if (std::ranges::find(runtime.registered_modules, module_id) ==
       runtime.registered_modules.end())
     return 2;
-  mods::remove_shader_override(shader_owner(runtime, module_id), shader_name);
+  lazer::mods::remove_shader_override(shader_owner(runtime, module_id), shader_name);
   log::info("mod", "{} removed shader rule '{}' in module '{}'.",
             runtime.manifest.name, shader_name, module_id);
   return 0;
@@ -202,21 +202,21 @@ void mod_log(void*, std::uint32_t level, const char* message) {
 }
 
 void setting_changed(const LazerModuleV2& registered,
-                     const mods::Module& declared, std::string_view id,
+                     const lazer::mods::Module& declared, std::string_view id,
                      const Json& state) {
   if (!registered.on_setting_changed) return;
   const auto* setting = find_setting(declared, id);
   if (!setting) return;
   const Json values =
-      mods::module_values(declared,
+      lazer::mods::module_values(declared,
                           field(field(state, "modules"), declared.id));
   const Json& value = values.at(setting->id);
   LazerSettingValueV2 changed{};
-  if (setting->type == mods::SettingType::dropdown ||
-      setting->type == mods::SettingType::keybind) {
+  if (setting->type == lazer::mods::SettingType::dropdown ||
+      setting->type == lazer::mods::SettingType::keybind) {
     changed.type = LAZER_SETTING_STRING;
     changed.string_value = value.get_ref<const std::string&>().c_str();
-  } else if (setting->type == mods::SettingType::toggle) {
+  } else if (setting->type == lazer::mods::SettingType::toggle) {
     changed.type = LAZER_SETTING_NUMBER;
     changed.number_value = value.get<bool>() ? 1.0 : 0.0;
   } else {
@@ -230,7 +230,7 @@ void setting_changed(const LazerModuleV2& registered,
 }
 
 void notify_settings(const LazerModuleV2& registered,
-                     const mods::Module& declared, const Json& state) {
+                     const lazer::mods::Module& declared, const Json& state) {
   for (std::uint32_t i = 0; i < registered.setting_count; ++i)
     setting_changed(registered, declared, registered.setting_ids[i], state);
 }
@@ -247,7 +247,7 @@ void enable_module(RuntimeMod& runtime, const LazerModuleV2& registered,
 
 void disable_module(RuntimeMod& runtime, const LazerModuleV2& registered) {
   if (registered.on_disable) registered.on_disable(registered.user_data);
-  mods::remove_shader_overrides(shader_owner(runtime, registered.module_id));
+  lazer::mods::remove_shader_overrides(shader_owner(runtime, registered.module_id));
   log::info("mod", "Disabled module '{}' in {}.", registered.module_id,
             runtime.manifest.name);
 }
@@ -368,7 +368,7 @@ void update_module_settings(RuntimeMod& runtime, const Json& next) {
       enable_module(runtime, registered, next);
     } else if (is_enabled && registered.on_setting_changed) {
       const Json before = setting_values(runtime, *declared);
-      const Json after = mods::module_values(
+      const Json after = lazer::mods::module_values(
           *declared, field(field(next, "modules"), declared->id));
       for (std::uint32_t i = 0; i < registered.setting_count; ++i) {
         const auto id = std::string_view(registered.setting_ids[i]);
@@ -482,7 +482,7 @@ void load_mod(RuntimeMod& runtime) {
   }
 
   for (const auto& target : runtime.manifest.shader_targets) {
-    if (!mods::declare_shader_target(target)) {
+    if (!lazer::mods::declare_shader_target(target)) {
       log::error("mod", "{} could not declare shader target '{}'.",
                  runtime.manifest.name, target);
       continue;
@@ -513,8 +513,8 @@ void load_game_mods() {
   if (!loaded.empty()) return;
 
   const auto settings = library::Settings::load(paths::data_dir());
-  for (auto& found : mods::scan(
-           mods::dll_mods_dir(paths::data_dir(), process_config().package))) {
+  for (auto& found : lazer::mods::scan(
+           lazer::mods::dll_mods_dir(paths::data_dir(), process_config().package))) {
     if (!found.manifest) {
       log::warn("mod", "Ignoring {}: {}", paths::utf8(found.file.filename()),
                 found.error);
@@ -571,7 +571,7 @@ void unload_game_mods() {
     if ((*mod)->handle) {
       for (auto module = (*mod)->modules.rbegin();
            module != (*mod)->modules.rend(); ++module)
-        mods::remove_shader_overrides(
+        lazer::mods::remove_shader_overrides(
             shader_owner(**mod, module->module_id));
       FreeLibrary((*mod)->handle);
     }

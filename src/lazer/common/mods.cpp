@@ -16,7 +16,7 @@
 #include <windows.h>
 #endif
 
-namespace venture::mods {
+namespace venture::lazer::mods {
 namespace {
 constexpr std::uint32_t manifest_resource = 101;
 constexpr std::uint32_t frida_script_resource_base = 102;
@@ -726,4 +726,4 @@ std::vector<ShaderOverride> shader_overrides() {
   std::lock_guard lock(overrides_mutex);
   return overrides;
 }
-}  // namespace venture::mods
+}  // namespace venture::lazer::mods

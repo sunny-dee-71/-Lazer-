@@ -18,16 +18,16 @@ public:
   void load_fonts();
   void clear_capture();
   void forget_context(ImGuiContext* context);
-  const std::vector<mods::Installed>& installed(const fs::path& data,
+  const std::vector<lazer::mods::Installed>& installed(const fs::path& data,
                                                 std::string_view package);
   void invalidate(std::string_view package);
-  void draw(const std::vector<mods::Installed>& installed, Json& game,
+  void draw(const std::vector<lazer::mods::Installed>& installed, Json& game,
             std::string_view package, bool running, bool popped_out,
             const std::function<void()>& open_window,
             const std::function<void()>& raise_window,
             const std::function<void()>& dock_window,
             const std::function<void()>& save);
-  void draw_window(const std::vector<mods::Installed>& installed, Json& game,
+  void draw_window(const std::vector<lazer::mods::Installed>& installed, Json& game,
                    std::string_view package, bool running,
                    const std::function<void()>& save);
 
@@ -37,7 +37,7 @@ private:
     int frame;
   };
   float animate_opacity(ImGuiID id, float target);
-  void draw_modules(const std::vector<mods::Installed>& installed, Json& game,
+  void draw_modules(const std::vector<lazer::mods::Installed>& installed, Json& game,
                     std::string_view package, bool running,
                     bool show_description,
                     const std::function<void()>& save);
@@ -50,7 +50,7 @@ private:
   struct DllCache {
     bool checked = false;
     std::uint64_t checked_at = 0;
-    std::vector<mods::Installed> installed;
+    std::vector<lazer::mods::Installed> installed;
   };
   std::map<std::string, DllCache, std::less<>> dll_cache_;
   std::string key_capture_;

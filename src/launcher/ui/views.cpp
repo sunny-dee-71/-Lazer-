@@ -16,6 +16,7 @@
 #include "common/log.h"
 #include "common/saves_migration.h"
 #include "common/library/mods.h"
+#include "lazer/common/mods.h"
 #include "common/search.h"
 #include "common/paths.h"
 #include <SDL3/SDL.h>
@@ -668,6 +669,7 @@ void App::draw() {
   draw_cancel_download();
   draw_report();
   draw_headset_check();
+  rclone_setup_.draw();
   draw_update();
   draw_remove_account();
   draw_install_ask();
@@ -2617,6 +2619,116 @@ void App::draw_game_mods(const meta::Game& g, float width) {
       }
     });
   }
+
+  // Native DLL and script-only mods use the same Mods tab, kept separate from
+  // Quest .qmod loader entries so the two formats can coexist.
+  {
+    auto dll_mods = lazer::mods::scan(lazer::mods::dll_mods_dir(data_, package));
+    std::ranges::sort(dll_mods, [](const auto& a, const auto& b) {
+      const std::string a_name =
+          a.manifest ? a.manifest->name : paths::utf8(a.file.filename());
+      const std::string b_name =
+          b.manifest ? b.manifest->name : paths::utf8(b.file.filename());
+      return a_name < b_name;
+    });
+
+    card("mods-dll-lazer", tr("DLL and Script Mods"), [&] {
+      Json& game = settings_.game_mods[package];
+      if (!game.is_object()) game = Json::object();
+      auto state_for = [&](std::string_view id, bool default_enabled) -> Json& {
+        Json& state = game[std::string(id)];
+        if (!state.is_object()) state = Json::object();
+        if (!field(state, "enabled").is_boolean())
+          state["enabled"] = default_enabled;
+        if (!field(state, "modules").is_object())
+          state["modules"] = Json::object();
+        return state;
+      };
+
+      if (dll_mods.empty()) {
+        row("dll-empty", tr("No DLL or script mods"), tr("Add compatible mods to the mods folder"),
+            color::text3, 0, [](Right&) {}, true);
+      }
+
+      for (std::size_t i = 0; i < dll_mods.size(); ++i) {
+        const auto& found = dll_mods[i];
+        const std::string file_name = paths::utf8(found.file.filename());
+        if (!found.manifest) {
+          row(file_name.c_str(), file_name, found.error, color::warning, 0,
+              [](Right&) {}, i + 1 == dll_mods.size());
+          continue;
+        }
+
+        const auto& manifest = *found.manifest;
+        if (manifest.package != package) {
+          row(file_name.c_str(), manifest.name, "Targets a different package: " + manifest.package,
+              color::warning, 0, [](Right&) {}, i + 1 == dll_mods.size());
+          continue;
+        }
+
+        Json& state = state_for(manifest.id, false);
+        bool enabled = field(state, "enabled").get<bool>();
+        const bool running_mod = running && enabled;
+        row(manifest.id.c_str(), manifest.name.empty() ? file_name : manifest.name,
+            manifest.version.empty() ? std::string_view() : std::string_view(manifest.version),
+            running_mod ? color::warning : color::text3, s(44), [&](Right& r) {
+              ImGui::SetCursorScreenPos(r.next(s(44), s(24)));
+              if (toggle((manifest.id + "-enabled").c_str(), &enabled)) {
+                state["enabled"] = enabled;
+                action([this] { save_settings(); });
+              }
+              if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                tooltip(running ? tr("Close the game before changing mods.")
+                                : tr("Loads this mod at the next launch."));
+            }, i + 1 == dll_mods.size());
+
+        for (const auto& module : manifest.modules) {
+          Json& modules = state["modules"];
+          Json& saved = modules[module.id];
+          bool module_enabled = !saved.is_boolean() || saved.get<bool>();
+          row((manifest.id + "-" + module.id).c_str(), module.name,
+              module.description, color::text3, s(44), [&](Right& r) {
+                ImGui::SetCursorScreenPos(r.next(s(44), s(24)));
+                if (toggle((manifest.id + "-" + module.id + "-toggle").c_str(), &module_enabled)) {
+                  modules[module.id] = module_enabled;
+                  action([this] { save_settings(); });
+                }
+              }, true);
+        }
+
+        for (const auto& script : manifest.frida.scripts) {
+          Json& scripts = state["fridaScripts"];
+          if (!scripts.is_object()) scripts = Json::object();
+          bool script_enabled = scripts.contains(script.path)
+                                    ? scripts[script.path].is_boolean()
+                                          ? scripts[script.path].get<bool>()
+                                          : script.enabled
+                                    : script.enabled;
+          row((manifest.id + "-" + script.path).c_str(), script.name,
+              script.description, color::text3, s(44), [&](Right& r) {
+                ImGui::SetCursorScreenPos(r.next(s(44), s(24)));
+                if (toggle((manifest.id + "-" + script.path + "-toggle").c_str(), &script_enabled)) {
+                  scripts[script.path] = script_enabled;
+                  action([this] { save_settings(); });
+                }
+              }, true);
+        }
+      }
+
+      const std::string folder_label = tr("Open mods folder");
+      row("dll-folder", tr("Mods folder"), tr("Native DLL and script-only mods"),
+          color::text3, button_width(folder_label, icons::folder), [&](Right& r) {
+            const float bw = button_width(folder_label, icons::folder);
+            ImGui::SetCursorScreenPos(r.next(bw, s(kControlH)));
+            if (button((folder_label + "##dll-folder").c_str(), icons::folder, Tone::secondary,
+                       {bw, s(kControlH)}))
+              action([&, folder = lazer::mods::dll_mods_dir(data_, package)] {
+                fs::create_directories(folder);
+                open_folder(folder);
+              });
+          }, true);
+    });
+  }
 }
 
 // Description plus the store's "Additional details" list.
@@ -2707,16 +2819,18 @@ void App::draw_game_details(const meta::Game& g, float width) {
 // multiple choices apply.
 void App::draw_owner(const meta::Game& g, bool installed, bool imported, float w) {
   auto owners = game_owners(g.id);
-  std::string key = owner_for(g.id);
+  std::string key = play_key(g.id);
+  if (key.empty()) key = owner_for(g.id);
   std::vector<std::string> choices = owners;
-  if (imported && std::ranges::find(choices, "local") == choices.end())
+  const bool no_account = key == "local";
+  if ((imported || no_account) && std::ranges::find(choices, "local") == choices.end())
     choices.push_back("local");
   const AccountView* a = account(key);
-  if (!a) return;
-  bool pick = owners.size() > 1;
+  if (!a && !no_account) return;
+  bool pick = choices.size() > 1;
   // i18n: Row label before the account a game plays as, installs with or is owned by.
   std::string lead = installed ? tr("Playing as") : pick ? tr("Installing with") : tr("Owned by");
-  std::string name = account_name(*a);
+  std::string name = no_account ? tr("No account") : account_name(*a);
   ImFont* rf = fonts().regular;
   ImFont* sf = fonts().semibold;
   float r = s(12), h = s(38);
@@ -2768,8 +2882,12 @@ void App::draw_owner(const meta::Game& g, bool installed, bool imported, float w
       float tx = q.x + s(50);
       const std::string label = no_account ? "No account" : account_name(*o);
       draw_text(pdl, sf, kSmall + 1, {std::round(tx), text_y(sf, kSmall + 1, q.y + rh * 0.5f - s(9))}, color::text,
-                ellipsize(sf, kSmall + 1, account_name(*o), rw - s(50) - s(34)));
-      std::string state = !usable ? tr("Reconnect to play") : k == account_key_ ? tr("Active account") : tr("Signed in");
+                ellipsize(sf, kSmall + 1, label, rw - s(50) - s(34)));
+      std::string state = no_account
+                              ? tr("Developer identity")
+                              : !usable ? tr("Reconnect to play")
+                                        : k == account_key_ ? tr("Active account")
+                                                            : tr("Signed in");
       draw_text(pdl, rf, kLabel + 0.5f, {std::round(tx), text_y(rf, kLabel + 0.5f, q.y + rh * 0.5f + s(9))},
                 usable ? color::text3 : color::warning, state);
       if (k == key) draw_glyph(pdl, icons::check, kSmall, {q.x + rw - s(20), q.y + rh * 0.5f}, color::accent_text);

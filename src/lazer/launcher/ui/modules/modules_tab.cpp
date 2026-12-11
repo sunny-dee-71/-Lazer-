@@ -185,14 +185,14 @@ void ModulesTab::forget_context(ImGuiContext* context) {
   ui::forget_context_animations(context);
 }
 
-const std::vector<mods::Installed>& ModulesTab::installed(
+const std::vector<lazer::mods::Installed>& ModulesTab::installed(
     const fs::path& data, std::string_view package) {
   auto& cache = dll_cache_[std::string(package)];
   const std::uint64_t now = SDL_GetTicks();
   if (cache.checked && now - cache.checked_at < 2000) return cache.installed;
   cache.checked = true;
   cache.checked_at = now;
-  cache.installed = mods::scan(mods::dll_mods_dir(data, package));
+  cache.installed = lazer::mods::scan(lazer::mods::dll_mods_dir(data, package));
   return cache.installed;
 }
 
@@ -200,7 +200,7 @@ void ModulesTab::invalidate(std::string_view package) {
   dll_cache_.erase(std::string(package));
 }
 
-void ModulesTab::draw(const std::vector<mods::Installed>& installed,
+void ModulesTab::draw(const std::vector<lazer::mods::Installed>& installed,
                       Json& game, std::string_view package, bool running,
                       bool popped_out,
                       const std::function<void()>& open_window,
@@ -236,7 +236,7 @@ void ModulesTab::draw(const std::vector<mods::Installed>& installed,
   draw_modules(installed, game, package, running, true, save);
 }
 
-void ModulesTab::draw_window(const std::vector<mods::Installed>& installed,
+void ModulesTab::draw_window(const std::vector<lazer::mods::Installed>& installed,
                              Json& game, std::string_view package,
                              bool running,
                              const std::function<void()>& save) {
@@ -244,7 +244,7 @@ void ModulesTab::draw_window(const std::vector<mods::Installed>& installed,
 }
 
 void ModulesTab::draw_modules(
-    const std::vector<mods::Installed>& installed, Json& game,
+    const std::vector<lazer::mods::Installed>& installed, Json& game,
     std::string_view package, bool running, bool show_description,
     const std::function<void()>& save) {
   if (!game.is_object()) game = Json::object();
@@ -270,7 +270,7 @@ void ModulesTab::draw_modules(
       found != mono_fonts_.end() && found->second)
     mono_font = found->second;
 
-  std::vector<const mods::Installed*> ordered;
+  std::vector<const lazer::mods::Installed*> ordered;
   ordered.reserve(installed.size());
   for (const auto& entry : installed)
     if (entry.manifest && entry.manifest->package == package &&
@@ -350,9 +350,9 @@ void ModulesTab::draw_modules(
                   ImGuiChildFlags_AlwaysUseWindowPadding,
               ImGuiWindowFlags_NoBackground);
           const float settings_width = ImGui::GetContentRegionAvail().x;
-          const Json values = mods::module_values(module, module_state);
+          const Json values = lazer::mods::module_values(module, module_state);
           for (const auto& setting : module.settings) {
-            if (setting.type == mods::SettingType::dropdown) {
+            if (setting.type == lazer::mods::SettingType::dropdown) {
               std::vector<const char*> labels;
               labels.reserve(setting.choices.size());
               int selected = 0;
@@ -376,7 +376,7 @@ void ModulesTab::draw_modules(
                 }
                 ImGui::EndDisabled();
               });
-            } else if (setting.type == mods::SettingType::slider) {
+            } else if (setting.type == lazer::mods::SettingType::slider) {
               float value =
                   static_cast<float>(values.at(setting.id).get<double>());
               const float minimum = static_cast<float>(setting.minimum);
@@ -403,7 +403,7 @@ void ModulesTab::draw_modules(
                 ImGui::PopFont();
                 ImGui::EndDisabled();
               });
-            } else if (setting.type == mods::SettingType::toggle) {
+            } else if (setting.type == lazer::mods::SettingType::toggle) {
               bool value = values.at(setting.id).get<bool>();
               setting_row(setting.name, ui::s(44), ui::s(24), [&] {
                 ImGui::BeginDisabled(!mod_enabled);
