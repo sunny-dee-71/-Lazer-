@@ -1915,7 +1915,7 @@ void App::draw_game_page() {
     }
     // The account the game plays as (or installs with), under the rest; the
     // card ends with it, so the row has the same room above and below.
-    bool owner_row = !owners.empty();
+    bool owner_row = true;
     if (owner_row) {
       ImVec2 at = ImGui::GetCursorScreenPos();
       at.y += s(6);
