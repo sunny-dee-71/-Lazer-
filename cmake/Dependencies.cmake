@@ -28,6 +28,23 @@ FetchContent_Declare(openxr_sdk
   SYSTEM)
 
 FetchContent_MakeAvailable(nlohmann_json doctest)
+if(VENTURE_BUILD_RUNTIME)
+  FetchContent_Declare(quickjs
+    URL https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz
+    URL_HASH SHA256=28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd
+    SYSTEM)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+  set(QJS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(QJS_BUILD_CLI_STATIC OFF CACHE BOOL "" FORCE)
+  set(QJS_BUILD_LIBC ON CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(quickjs)
+  foreach(target qjs_exe qjsc run-test262 api-test lre-test function_source)
+    if(TARGET ${target})
+      set_property(TARGET ${target} PROPERTY EXCLUDE_FROM_ALL TRUE)
+    endif()
+  endforeach()
+endif()
 if(NOT WIN32)
   # Venture owns SIGSEGV/SIGBUS (JIT fastmem, guarded guest access) and chains
   # to earlier handlers. doctest's per-test-case handlers would sit in front of

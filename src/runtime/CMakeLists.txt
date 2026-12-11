@@ -17,6 +17,7 @@ add_library(venture_runtime STATIC
   core/elf.cpp core/elf_relocations.cpp core/linker.cpp core/process_image.cpp core/process.cpp core/device_identity.cpp core/java_script_loader.cpp
   cpu/dynarmic_backend.cpp cpu/dynarmic_a32_backend.cpp cpu/block_list.cpp cpu/portable_cache.cpp cpu/pretranslate.cpp cpu/stubs.cpp cpu/guest_entry.cpp cpu/native_entry.cpp cpu/kuser.cpp cpu/engine_choice.cpp cpu/engine_select.cpp)
 target_sources(venture_runtime PRIVATE ${LAZER_RUNTIME_CORE_SOURCES})
+target_link_libraries(venture_runtime PRIVATE qjs)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
   # The native entry's routines (native-a64 execution on AArch64 hosts).
   enable_language(ASM)

@@ -13,6 +13,7 @@ set(LAZER_LAUNCHER_UI_SOURCES
   "${PROJECT_SOURCE_DIR}/src/lazer/launcher/ui/modules/modules_window.cpp")
 
 set(LAZER_RUNTIME_CORE_SOURCES
+  "${PROJECT_SOURCE_DIR}/src/lazer/runtime/core/frida_backend.cpp"
   "${PROJECT_SOURCE_DIR}/src/lazer/runtime/core/mod_loader.cpp")
 
 set(LAZER_OVRPLATFORM_SOURCES

@@ -1,4 +1,5 @@
 #include "common/library/mods.h"
+#include "lazer/runtime/core/frida_backend.h"
 
 #include "common/file_ops.h"
 
@@ -53,6 +54,39 @@ Json sl2_mod(const std::string &id, const std::string &version, Json dependencie
               {"libraryFiles", Json::array()}, {"dependencies", dependencies}};
 }
 }  // namespace
+
+TEST_CASE("QuickJS Frida backend evaluates and toggles script lifecycle") {
+  QuickJSFridaBackend backend;
+  FridaScriptBackend::Handle handle = 0;
+  std::string error;
+
+  const char* source =
+      "console.log('frida backend test');"
+      "rpc.exports = {"
+      "  enable() { globalThis.__fridaEnabled = true; },"
+      "  disable() { globalThis.__fridaEnabled = false; }"
+      "};";
+
+  CHECK(backend.load("org.example.test", "test.js", source, handle, error));
+  CHECK(handle != 0);
+  CHECK(error.empty());
+  CHECK(backend.set_enabled("org.example.test", handle, true, error));
+  CHECK(error.empty());
+  CHECK(backend.set_enabled("org.example.test", handle, false, error));
+  CHECK(error.empty());
+  CHECK(backend.unload("org.example.test", handle, error));
+  CHECK(error.empty());
+}
+
+TEST_CASE("QuickJS Frida backend rejects invalid JavaScript") {
+  QuickJSFridaBackend backend;
+  FridaScriptBackend::Handle handle = 0;
+  std::string error;
+  CHECK_FALSE(backend.load("org.example.test", "invalid.js",
+                           "function broken( {", handle, error));
+  CHECK(handle == 0);
+  CHECK_FALSE(error.empty());
+}
 
 TEST_CASE("a qmod manifest gives its loader, files, copies, file types and dependencies") {
   const auto m = mods::parse_manifest(R"({
