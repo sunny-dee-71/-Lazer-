@@ -674,6 +674,9 @@ int main(int argc, char** argv) {
     venture::initialize_diagnostic_trace();
     venture::configure_game(game, package,
                        account_key.empty() ? "local" : account_key);
+    // Load DLL/Frida mods and register their shader targets before Vulkan/HLE
+    // libraries are registered for this game process.
+    venture::GameModsLifetime game_mods_lifetime;
     if (!inspect) stop_preparation();
     // The block cache opens (indexing every record: about a second for a game whose code is all
     // translated) while the libraries are validated and registered; the first guest thread waits
