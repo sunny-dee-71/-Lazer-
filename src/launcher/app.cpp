@@ -201,6 +201,7 @@ App::App(Options options) : Core(std::move(options)) {
       std::make_unique<TextureCache>(renderer_, data_, [this] { wake(); });
   vr_source_view_ =
       std::make_unique<VrSourceView>(data_, [this] { wake(); });
+  vr_source_view_->sync_on_startup();
   start();
   rclone_setup_.start(options_.interactive() && !options_.offline,
                       [this] { wake(); });
