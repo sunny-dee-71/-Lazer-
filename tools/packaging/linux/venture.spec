@@ -4,9 +4,9 @@ Version:        @VERSION@
 Release:        1
 Summary:        Lazer: Play Meta Quest games on PC VR
 License:        GPL-3.0-or-later
-URL:            https://github.com/sunny-dee-71/LazerVr
-ExclusiveArch:  x86_64
-# Everything beyond glibc and the desktop session is bundled in /opt/lazer;
+URL:            https://venture-emu.org/
+ExclusiveArch:  @ARCH@
+# Everything beyond glibc and the desktop session is bundled in /opt/venture;
 # automatic dependency/provide scanning would export the bundled libraries.
 AutoReqProv:    no
 # Library capabilities, not package names: they resolve on Fedora and openSUSE.

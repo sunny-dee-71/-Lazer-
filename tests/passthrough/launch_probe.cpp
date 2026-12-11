@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
                       {"devIdentityArg", dev_identity_arg},
                       {"localAccount", local_account},
                       {"pcAudio", value("VENTURE_PC_AUDIO")},
+                      {"overlay", value("VENTURE_STATS_OVERLAY")},
                       {"textureCompression", value("VENTURE_TEXTURE_COMPRESSION")},
                       {"textureCompressionThreshold", value("VENTURE_TEXTURE_COMPRESSION_THRESHOLD")}}.dump());
     return 0;

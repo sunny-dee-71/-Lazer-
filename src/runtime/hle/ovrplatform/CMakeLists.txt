@@ -16,6 +16,7 @@ add_library(venture_ovrplatform STATIC
   horizon.cpp
   asset_service.cpp
   progression.cpp
+  emulated.cpp
 )
 target_sources(venture_ovrplatform PRIVATE ${LAZER_OVRPLATFORM_SOURCES})
 if(WIN32)
