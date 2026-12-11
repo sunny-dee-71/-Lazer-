@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import zipfile
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("package_release", ROOT / "tools/package_release.py")
@@ -19,7 +20,8 @@ with tempfile.TemporaryDirectory(prefix="release-output-test-") as directory:
     release.prepare_output(output)
     assert list(output.iterdir()) == []
     (output / "untracked.txt").write_text("keep")
-    release.prepare_output(output)
+    with patch.object(release.os, "walk", side_effect=AssertionError("unmanifested output should not be scanned")):
+        release.prepare_output(output)
     assert not output.exists()
     backups = list(Path(directory).glob("layout.incomplete-*"))
     assert len(backups) == 1

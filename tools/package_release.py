@@ -18,6 +18,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tools.dex.cache_lock import exclusive_file
 # Linked components, not build tools or tests. Nested licenses cover bundled code.
 NOTICES = {
     "nlohmann_json": ["LICENSE.MIT"], "curl": ["COPYING"],
@@ -316,20 +317,25 @@ def prepare_output(output):
     if output.exists():
         if not output.is_dir():
             raise RuntimeError("Output must be a directory")
-        for current, dirs, files in os.walk(output, followlinks=False):
-            for name in dirs + files:
-                path = Path(current) / name
-                if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
-                    raise RuntimeError("Output must not contain links")
         # Never recursively delete or traverse a junction. Only our manifest may
         # authorize replacement of individual files in an existing layout.
         manifest = output / "release-files.json"
         if not manifest.is_file():
             if any(output.iterdir()):
                 backup = output.with_name(output.name + ".incomplete-" + uuid.uuid4().hex)
-                output.rename(backup)
+                try:
+                    output.rename(backup)
+                except PermissionError as error:
+                    raise RuntimeError(
+                        f"Cannot preserve existing output at {output}; close programs using it and retry"
+                    ) from error
                 print(f"Preserved output without a release manifest at {backup}")
         else:
+            for current, dirs, files in os.walk(output, followlinks=False):
+                for name in dirs + files:
+                    path = Path(current) / name
+                    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                        raise RuntimeError("Output must not contain links")
             previous = json.loads(manifest.read_text())
             actual = {p.relative_to(output).as_posix() for p in output.rglob("*") if p.is_file()}
             if actual != set(previous["files"]) | {manifest.name}:
@@ -345,6 +351,14 @@ def prepare_output(output):
 
 
 def package(build, output, angle, strip, readobj):
+    lock = output.with_name("." + output.name + ".package.lock")
+    print("Waiting for exclusive release package lock...", flush=True)
+    with exclusive_file(lock):
+        print("Preparing release layout...", flush=True)
+        _package_locked(build, output, angle, strip, readobj)
+
+
+def _package_locked(build, output, angle, strip, readobj):
     prepare_output(output)
     output.mkdir(parents=True, exist_ok=True)
     bin_dir = build / "bin"

@@ -100,8 +100,9 @@ If a game crashes, click **Report issue** on the banner that appears. Otherwise,
 
 ### Build (Windows)
 
-For a small GUI to choose a Debug or Release build, or build a Release ZIP,
-run `.\build.ps1` from this repository after bootstrapping the toolchain.
+For a small GUI to choose a Debug or Release build, Release ZIP, installer EXE,
+or both release packages, run `.\build.ps1` from this repository after
+bootstrapping the toolchain. Installer builds require NSIS `makensis.exe`.
 
 ```sh
 python tools/bootstrap.py --jdk --angle      # pinned toolchain, JDK and ANGLE into .deps/

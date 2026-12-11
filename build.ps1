@@ -89,6 +89,8 @@ $actionBox = New-Object System.Windows.Forms.ComboBox
 $actionBox.DropDownStyle = [System.Windows.Forms.ComboBoxStyle]::DropDownList
 [void]$actionBox.Items.Add("Build only")
 [void]$actionBox.Items.Add("Build release ZIP")
+[void]$actionBox.Items.Add("Build installer EXE")
+[void]$actionBox.Items.Add("Build ZIP and installer")
 $actionBox.SelectedIndex = 0
 $actionBox.Location = New-Object System.Drawing.Point(16, 40)
 $actionBox.Width = 300
@@ -118,7 +120,7 @@ $versionLabel.AutoSize = $true
 $form.Controls.Add($versionLabel)
 
 $destinationLabel = New-Object System.Windows.Forms.Label
-$destinationLabel.Text = "Build output: build\windows-debug or build\windows-release; ZIP: dist\Venture-windows64.zip"
+$destinationLabel.Text = "Build output: build\windows-debug or build\windows-release"
 $destinationLabel.Location = New-Object System.Drawing.Point(16, 105)
 $destinationLabel.AutoSize = $true
 $form.Controls.Add($destinationLabel)
@@ -173,6 +175,9 @@ $script:BuildState = [pscustomobject]@{
     Runner = $null
     CancelRequested = $false
     Package = $false
+    Zip = $false
+    Installer = $false
+    Makensis = $null
     Preset = ""
 }
 
@@ -218,8 +223,15 @@ function Start-NextBuildStep {
     }
     if ($state.Index -ge $state.Steps.Count) {
         if ($state.Package) {
-            Complete-Build "Package ready" ("Release ZIP: " + (Join-Path $script:BuildRoot "dist\Venture-windows64.zip"))
-            Write-BuildLog ("Release layout: " + (Join-Path $script:BuildRoot "dist\Venture-win64"))
+            $outputs = @()
+            if ($state.Zip) {
+                $outputs += "Release ZIP: " + (Join-Path $script:BuildRoot "dist\Lazer-windows64.zip")
+            }
+            if ($state.Installer) {
+                $outputs += "Installer EXE: " + (Join-Path $script:BuildRoot "dist\Lazer-windows64-setup.exe")
+            }
+            Complete-Build "Package ready" ($outputs -join [Environment]::NewLine)
+            Write-BuildLog ("Release layout: " + (Join-Path $script:BuildRoot "dist\Lazer-win64"))
         } else {
             Complete-Build "Build complete" ("Build output: " + (Join-Path $script:BuildRoot ("build\" + $state.Preset)))
         }
@@ -227,20 +239,29 @@ function Start-NextBuildStep {
     }
 
     $step = $state.Steps[$state.Index]
-    if ($step.Label -eq "Create release ZIP") {
+    if ($step.Label -eq "Create release package") {
         $cache = Join-Path $script:BuildRoot ("build\" + $state.Preset + "\CMakeCache.txt")
         $pythonMatch = [regex]::Match((Get-Content $cache -Raw),
-            '(?m)^Python3_EXECUTABLE:[^=]*=(.+)$')
+            '(?m)^_?Python3_EXECUTABLE:[^=]*=(.+)$')
         if (-not $pythonMatch.Success) {
-            throw "Could not find Python3_EXECUTABLE in $cache"
+            throw "Could not find Python3_EXECUTABLE or _Python3_EXECUTABLE in $cache"
         }
         $step.Executable = $pythonMatch.Groups[1].Value.Trim()
         $step.Arguments = @(
             (Join-Path $script:BuildRoot "tools\packaging\windows\build_installer.py"),
-            "--layout", (Join-Path $script:BuildRoot "dist\Venture-win64"),
+            "--layout", (Join-Path $script:BuildRoot "dist\Lazer-win64"),
             "--output-dir", (Join-Path $script:BuildRoot "dist"),
-            "--no-installer", "--readobj", $script:BuildReadobj
+            "--readobj", $script:BuildReadobj
         )
+        if (-not $state.Zip) {
+            $step.Arguments += "--no-zip"
+        }
+        if (-not $state.Installer) {
+            $step.Arguments += "--no-installer"
+        }
+        if ($state.Installer) {
+            $step.Arguments += @("--makensis", $state.Makensis)
+        }
     }
 
     Write-BuildLog ""
@@ -254,11 +275,17 @@ function Start-NextBuildStep {
 }
 
 $actionBox.add_SelectedIndexChanged({
-    if ($actionBox.SelectedIndex -eq 1) {
+    if ($actionBox.SelectedIndex -gt 0) {
         $configBox.SelectedIndex = 1
         $configBox.Enabled = $false
     } else {
         $configBox.Enabled = $true
+    }
+    switch ($actionBox.SelectedIndex) {
+        1 { $destinationLabel.Text = "Build output: dist\Lazer-windows64.zip" }
+        2 { $destinationLabel.Text = "Build output: dist\Lazer-windows64-setup.exe" }
+        3 { $destinationLabel.Text = "Build output: dist\Lazer-windows64.zip and dist\Lazer-windows64-setup.exe" }
+        default { $destinationLabel.Text = "Build output: build\windows-debug or build\windows-release" }
     }
 }.GetNewClosure())
 
@@ -304,15 +331,38 @@ $startButton.add_Click({
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         return
     }
-    if ($actionBox.SelectedIndex -eq 1 -and -not (Test-Path -LiteralPath $readobj -PathType Leaf)) {
+    $actionIndex = $actionBox.SelectedIndex
+    $package = $actionIndex -gt 0
+    $zip = $actionIndex -eq 1 -or $actionIndex -eq 3
+    $installer = $actionIndex -eq 2 -or $actionIndex -eq 3
+    if ($package -and -not (Test-Path -LiteralPath $readobj -PathType Leaf)) {
         [System.Windows.Forms.MessageBox]::Show(
             "llvm-readobj is missing from .deps\llvm-mingw\bin. Run: python tools\bootstrap.py",
             "Build tools missing", [System.Windows.Forms.MessageBoxButtons]::OK,
             [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
         return
     }
+    $makensis = $null
+    if ($installer) {
+        $makensisCandidates = @(
+            (Join-Path $root ".deps\nsis\makensis.exe"),
+            $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe" }),
+            $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles "NSIS\makensis.exe" }),
+            $(if (Get-Command makensis.exe -ErrorAction SilentlyContinue) { (Get-Command makensis.exe).Source }),
+            $(if (Get-Command makensis -ErrorAction SilentlyContinue) { (Get-Command makensis).Source })
+        )
+        $makensis = $makensisCandidates | Where-Object {
+            $_ -and (Test-Path -LiteralPath $_ -PathType Leaf)
+        } | Select-Object -First 1
+        if (-not $makensis) {
+            [System.Windows.Forms.MessageBox]::Show(
+                "NSIS is missing. Install NSIS or add makensis.exe to PATH.",
+                "Installer tool missing", [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            return
+        }
+    }
     $preset = if ($configBox.SelectedIndex -eq 0) { "windows-debug" } else { "windows-release" }
-    $package = $actionBox.SelectedIndex -eq 1
     $logBox.Clear()
     $statusLabel.Text = "Working..."
     $startButton.Enabled = $false
@@ -333,7 +383,7 @@ $startButton.add_Click({
             Arguments = @("--build", "--preset", $preset, "--target", "package-release")
         }
         $script:BuildState.Steps += [pscustomobject]@{
-            Label = "Create release ZIP"
+            Label = "Create release package"
             Executable = $null
             Arguments = @()
         }
@@ -347,6 +397,9 @@ $startButton.add_Click({
     $script:BuildState.Index = 0
     $script:BuildState.CancelRequested = $false
     $script:BuildState.Package = $package
+    $script:BuildState.Zip = $zip
+    $script:BuildState.Installer = $installer
+    $script:BuildState.Makensis = $makensis
     $script:BuildState.Preset = $preset
     $script:BuildTimer.Start()
     try {
