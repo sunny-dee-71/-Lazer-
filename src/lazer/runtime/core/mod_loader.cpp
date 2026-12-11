@@ -446,11 +446,6 @@ void watch_settings(std::stop_token stop, fs::path data,
       last_parse_error = message;
     }
   }
-  for (auto mod = loaded_mods().rbegin(); mod != loaded_mods().rend(); ++mod)
-    for (auto module = (*mod)->modules.rbegin();
-         module != (*mod)->modules.rend(); ++module)
-      if (module_enabled((*mod)->saved, module->module_id))
-        disable_module(**mod, *module);
 }
 
 void load_mod(RuntimeMod& runtime) {
@@ -574,7 +569,10 @@ void unload_game_mods() {
            module != (*mod)->modules.rend(); ++module)
         lazer::mods::remove_shader_overrides(
             shader_owner(**mod, module->module_id));
-      FreeLibrary((*mod)->handle);
+      // The runtime process is exiting; FreeLibrary from teardown can race
+      // guest threads and trigger a process crash. Let process teardown unload
+      // the host module image.
+      (*mod)->handle = nullptr;
     }
 #endif
   }
