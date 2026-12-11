@@ -85,6 +85,7 @@ bool is_animating();
 // Smoothly approaches `target` (exponential ease-out), keyed by ImGui id.
 float anim(ImGuiID id, float target, float speed = 16.f);
 float anim(const char* key, float target, float speed = 16.f);
+void forget_context_animations(ImGuiContext* context);
 // Critically damped spring (Apple damping=1.0): velocity-continuous, zero overshoot.
 float spring(ImGuiID id, float target, float response = 0.22f);
 float spring(const char* key, float target, float response = 0.22f);

@@ -2100,8 +2100,6 @@ void App::draw_game_page() {
     if (shows(Feature::game_mods)) {
       tab_items.push_back(tr("Mods"));
       tab_kinds.push_back(GameTab::mods);
-      tab_items.push_back(tr("Modules"));
-      tab_kinds.push_back(GameTab::modules);
     }
     if (shows(Feature::controls)) {
       tab_items.push_back(tr("Controls"));
@@ -2125,7 +2123,6 @@ void App::draw_game_page() {
     if (options_.smoke_view.starts_with("game-controls")) smoke_tab = GameTab::controls;
     else if (options_.smoke_view.starts_with("game-settings")) smoke_tab = GameTab::settings;
     else if (options_.smoke_view.starts_with("game-mods")) smoke_tab = GameTab::mods;
-    else if (options_.smoke_view.starts_with("game-modules")) smoke_tab = GameTab::modules;
     else if (options_.smoke_view.starts_with("game-changelog")) smoke_tab = GameTab::changelog;
     if (smoke_tab && std::ranges::contains(tab_kinds, *smoke_tab)) {
       // The first frames have no page height to scroll in yet, so this repeats
@@ -2202,7 +2199,6 @@ void App::draw_game_page() {
   switch (game_tab_) {
     case GameTab::changelog: draw_game_changelog(g, std::min(body_w, s(980))); break;
     case GameTab::mods: draw_game_mods(g, std::min(body_w, s(kPageWidth))); break;
-    case GameTab::modules: draw_game_modules(g, std::min(body_w, s(kPageWidth))); break;
     // Controls keep the page's full width: the bindings and the controller picture need it.
     case GameTab::controls: draw_game_controls(g, std::min(avail, s(1180))); break;
     case GameTab::settings: draw_game_settings(g, body_w); break;
@@ -2590,186 +2586,27 @@ void App::draw_game_mods(const meta::Game& g, float width) {
       }
     });
 
-  // Expansion files: each can be replaced by a modded one. The store's file is
-  // not kept; Restore downloads it again.
-  if (!v.obbs.empty()) {
-    if (smoke_view == "game-mods-obb") ImGui::SetScrollHereY(0.1f);
-    const bool restorable = smoke_sample || (!install->plan.local && !install->plan.pinned);
-    const std::string replace_label = tr("Replace\xE2\x80\xA6"), restore_label = tr("Restore");
-    const float replace_w = button_width(replace_label), restore_w = button_width(restore_label);
-    card("mods-obbs", tr("Expansion files (OBB)"), [&] {
-      for (std::size_t i = 0; i < v.obbs.size(); ++i) {
-        const auto& name = v.obbs[i];
-        const bool is_replaced = std::ranges::contains(replaced, name);
-        const bool can_restore = is_replaced && restorable;
-        row(name.c_str(), name, is_replaced ? std::string_view(tr("Replaced with your file")) : std::string_view(),
-            is_replaced ? color::warning : color::text3,
-            replace_w + (can_restore ? s(kControlGap) + restore_w : 0), [&](Right& r) {
-              ImGui::SetCursorScreenPos(r.next(replace_w, s(kControlH)));
-              if (button((replace_label + "##obb-replace").c_str(), 0, Tone::secondary, {replace_w, s(kControlH)},
-                         !running && !busy))
-                choose_mod_file(g.id, name);
-              if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                tooltip(restorable ? tr("The original isn't kept: Restore downloads it again.")
-                                   : tr("The original isn't kept: reinstall the game to get it back."));
-              if (!can_restore) return;
-              ImGui::SetCursorScreenPos(r.next(restore_w, s(kControlH)));
-              if (button((restore_label + "##obb-restore").c_str(), 0, Tone::secondary, {restore_w, s(kControlH)},
-                         !running && !busy && session_ && !options_.offline))
-                action([&, name] { restore_obb(g.id, name); });
-              if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                tooltip(tr("Downloads the store's file again."));
-            }, i + 1 == v.obbs.size());
-      }
-    });
-  }
+  draw_mods(install->directory, g.id, package, width);
 }
 
-// Native DLL/Frida modules live in their own game tab, separate from Quest
-// .qmod/OBB Mods. Each DLL is a section with its modules and scripts.
-void App::draw_game_modules(const meta::Game& g, float width) {
-  const auto* install = installed(g.id);
-  if (!install) return;
-  const auto package = install->plan.package;
-  auto dll_mods = lazer::mods::scan(lazer::mods::dll_mods_dir(data_, package));
-  std::ranges::sort(dll_mods, [](const auto& a, const auto& b) {
-    const std::string a_name =
-        a.manifest ? a.manifest->name : paths::utf8(a.file.filename());
-    const std::string b_name =
-        b.manifest ? b.manifest->name : paths::utf8(b.file.filename());
-    return a_name < b_name;
-  });
-
-  Json& game = settings_.game_mods[package];
-  if (!game.is_object()) game = Json::object();
-  auto state_for = [&](std::string_view id, bool default_enabled) -> Json& {
-    Json& state = game[std::string(id)];
-    if (!state.is_object()) state = Json::object();
-    if (!field(state, "enabled").is_boolean())
-      state["enabled"] = default_enabled;
-    if (!field(state, "modules").is_object())
-      state["modules"] = Json::object();
-    return state;
-  };
-
-  const bool running =
-      running_.contains(g.id) && running_[g.id].process.active();
-
-  if (dll_mods.empty()) {
-    begin_card("modules-empty", width, {20, 12});
-    text(fonts().semibold, kBody, color::text, tr("No modules installed"));
-    gap(6);
-    text(fonts().regular, kSmall, color::text2,
-         tr("Place compatible DLL or script-only mods in the game's modules folder."));
-    end_card();
+const App::ModsSummary& App::mods_summary(const std::string& package, const fs::path& install) {
+  auto& m = mods_[package];
+  const double now = double(SDL_GetTicks()) / 1000.0;
+  if (m.checked >= 0 && now - m.checked < 2) return m;
+  m = {.checked = now};
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator(mods_dir(data_, package), ec)) {
+    if (!entry.is_regular_file(ec)) continue;
+    const auto name = entry.path().filename();
+    if (fs::is_regular_file(install / name, ec)) {
+      ++m.active;
+      m.bytes += entry.file_size(ec);
+      m.name = paths::utf8(name);
+    } else {
+      ++m.unused;
+    }
   }
-
-  for (std::size_t i = 0; i < dll_mods.size(); ++i) {
-    const auto& found = dll_mods[i];
-    const std::string file_name = paths::utf8(found.file.filename());
-    if (!found.manifest) {
-      begin_card("module-invalid", width, {16, 8});
-      text(fonts().semibold, kBody, color::text, file_name);
-      gap(4);
-      text(fonts().regular, kSmall, color::warning, found.error);
-      end_card();
-      gap(12);
-      continue;
-    }
-
-    const auto& manifest = *found.manifest;
-    if (manifest.package != package) {
-      begin_card("module-package", width, {16, 8});
-      text(fonts().semibold, kBody, color::text,
-           manifest.name.empty() ? file_name : manifest.name);
-      gap(4);
-      text(fonts().regular, kSmall, color::warning,
-           "Targets a different package: " + manifest.package);
-      end_card();
-      gap(12);
-      continue;
-    }
-
-    Json& state = state_for(manifest.id, false);
-    bool mod_enabled = field(state, "enabled").get<bool>();
-    begin_card("module-section", width, {16, 8});
-    text(fonts().semibold, kTitle, color::text,
-         manifest.name.empty() ? file_name : manifest.name);
-    if (!manifest.version.empty()) {
-      gap(2);
-      text(fonts().regular, kSmall, color::text3, manifest.version);
-    }
-    gap(10);
-    setting_row(tr("Enabled"), running ? tr("Changes apply while the game is running")
-                                       : tr("Loads at the next launch"),
-                s(44), s(24), [&] {
-                  if (toggle((manifest.id + "-module-mod-enabled").c_str(), &mod_enabled)) {
-                    state["enabled"] = mod_enabled;
-                    action([this] { save_settings(); });
-                  }
-                });
-
-    Json& modules = state["modules"];
-    if (!manifest.modules.empty()) {
-      divider();
-      for (const auto& module : manifest.modules) {
-        Json& saved = modules[module.id];
-        bool module_enabled = !saved.is_boolean() || saved.get<bool>();
-        setting_row(module.name.empty() ? module.id : module.name,
-                    module.description, s(44), s(24), [&] {
-                      if (toggle((manifest.id + "-" + module.id + "-module-toggle").c_str(),
-                                 &module_enabled)) {
-                        modules[module.id] = module_enabled;
-                        action([this] { save_settings(); });
-                      }
-                    });
-        if (&module != &manifest.modules.back()) divider();
-      }
-    }
-
-    if (!manifest.frida.scripts.empty()) {
-      divider();
-      text(fonts().semibold, kSmall, color::text, tr("Frida scripts"));
-      gap(6);
-      Json& scripts = state["fridaScripts"];
-      if (!scripts.is_object()) scripts = Json::object();
-      for (const auto& script : manifest.frida.scripts) {
-        bool script_enabled = scripts.contains(script.path)
-                                  ? scripts[script.path].is_boolean()
-                                        ? scripts[script.path].get<bool>()
-                                        : script.enabled
-                                  : script.enabled;
-        setting_row(script.name.empty() ? script.path : script.name,
-                    script.description, s(44), s(24), [&] {
-                      if (toggle((manifest.id + "-" + script.path + "-frida-toggle").c_str(),
-                                 &script_enabled)) {
-                        scripts[script.path] = script_enabled;
-                        action([this] { save_settings(); });
-                      }
-                    });
-      }
-      if (found.frida_error.empty()) {
-        text(fonts().regular, kSmall, color::text3,
-             tr("Execution requires the configured Frida JavaScript runtime backend."));
-      } else {
-        text(fonts().regular, kSmall, color::warning, found.frida_error);
-      }
-    }
-    end_card();
-    gap(12);
-  }
-
-  const std::string folder_label = tr("Open modules folder");
-  begin_card("modules-folder", width, {16, 8});
-  setting_row(tr("Modules folder"), tr("DLL and script-only mods"), s(180), s(38), [&] {
-    if (button((folder_label + "##modules-folder").c_str(), icons::folder, Tone::secondary,
-               {s(180), s(38)}))
-      action([&, folder = lazer::mods::dll_mods_dir(data_, package)] {
-        fs::create_directories(folder);
-        open_folder(folder);
-      });
-  });
-  end_card();
+  return m;
 }
 
 // Description plus the store's "Additional details" list.
@@ -8031,4 +7868,5 @@ void App::draw_device_rows(const meta::Game* game, bool gear) {
 
 }  // namespace venture::launcher
 
-// MODULES-TAB: keep the Mods page implementation in its feature folder.
+// MODULES-TAB: keep the pre-merge Mods implementation in its feature folder.
+#include "lazer/launcher/ui/modules/mods_page.inl"

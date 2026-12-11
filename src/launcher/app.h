@@ -19,6 +19,12 @@
 #include <map>
 #include <memory>
 
+// MODULES-TAB: forward declarations for isolated UI components.
+namespace venture::launcher::ui::modules {
+class ModulesTab;
+class ModulesWindow;
+}
+
 namespace venture::launcher {
 class VrSourceView;
 // Controls: which host controller input each Quest input reaches, for one controller
@@ -58,6 +64,9 @@ private:
   void tick() override;
   SDL_Window *window_ = nullptr;
   SDL_Renderer *renderer_ = nullptr;
+  // MODULES-TAB: app-owned feature components.
+  std::unique_ptr<ui::modules::ModulesTab> modules_tab_;
+  std::unique_ptr<ui::modules::ModulesWindow> modules_window_;
   uint32_t wake_event_ = 0;
   std::unique_ptr<TextureCache> textures_;
   std::unique_ptr<VrSourceView> vr_source_view_;
@@ -91,7 +100,7 @@ private:
   std::string toast_;         // notice_ as currently shown
   double toast_since_ = 0;    // ImGui time it appeared
   std::set<std::string> log_open_; // games whose runtime log is expanded
-  enum class GameTab { about, changelog, addons, mods, modules, controls, settings };
+  enum class GameTab { about, changelog, addons, mods, controls, settings };
   enum class ViewTransition { none, page, forward, back };
   int page_ = 0, sort_ = 1;
   bool updates_only_ = false;
@@ -287,10 +296,24 @@ private:
     fs::path file;
   };
   std::vector<ModPick> mod_picks_;  // under import_mutex_
+  // MODULES-TAB: Mods summary and nested DLL/Frida page hooks.
+  struct ModsSummary {
+    double checked = -1;
+    int active = 0, unused = 0;
+    uint64_t bytes = 0;
+    std::string name;
+  };
+  std::map<std::string, ModsSummary> mods_;
+  const ModsSummary& mods_summary(const std::string& package, const fs::path& install);
+  void draw_mods(const fs::path& install, const std::string& app_id,
+                 const std::string& package, float width);
+  bool open_modules_window(const fs::path& install, const std::string& app_id,
+                           const std::string& package);
+  void close_modules_window();
+  void render_modules_window();
   // The Mods tab: what it shows of the game's mods, read again after a change
   // (mods_generation_), for another game, or every few seconds.
   void draw_game_mods(const meta::Game &game, float width);
-  void draw_game_modules(const meta::Game &game, float width);
   struct ModsView {
     std::string game;
     std::uint64_t generation = ~0ull;

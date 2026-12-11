@@ -7,6 +7,8 @@
 #include "launcher/i18n/i18n.h"
 #include "launcher/vr_source.h"
 #include "launcher/ui/vr_source_view.h"
+#include "launcher/ui/modules/modules_tab.h"
+#include "launcher/ui/modules/modules_window.h"
 #include "common/library/import.h"
 #include "common/download/asset_files.h"
 #include "common/file_ops.h"
@@ -188,6 +190,9 @@ App::App(Options options) : Core(std::move(options)) {
   if (kSubsystems & SDL_INIT_GAMEPAD) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
   io.IniFilename = nullptr;
   ui::load_fonts();
+  modules_tab_ = std::make_unique<ui::modules::ModulesTab>();
+  modules_tab_->load_fonts();
+  modules_window_ = std::make_unique<ui::modules::ModulesWindow>();
   // MODULES-TAB: add the readout font before the shared atlas is built.
   theme();
   ImGui_ImplSDL3_InitForSDLRenderer(window_, renderer_);
@@ -312,6 +317,7 @@ App::App(Options options) : Core(std::move(options)) {
 App::~App() {
   rclone_setup_.stop();
   vr_source_view_.reset();
+  close_modules_window();
   // MODULES-TAB: close the secondary SDL resources before shutdown.
   shutdown();
   textures_.reset();
@@ -936,8 +942,11 @@ int App::run() {
     bool got_event = false;
     auto process = [&](SDL_Event &e) {
       SDL_Window* event_window = SDL_GetWindowFromEvent(&e);
-      SDL_ConvertEventToRenderCoordinates(renderer_, &e);
-      ImGui_ImplSDL3_ProcessEvent(&e);
+      const bool modules_event = modules_window_->process_event(e);
+      if (!modules_event) {
+        SDL_ConvertEventToRenderCoordinates(renderer_, &e);
+        ImGui_ImplSDL3_ProcessEvent(&e);
+      }
       if (e.type == SDL_EVENT_QUIT ||
           (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
            e.window.windowID == SDL_GetWindowID(window_))) {
@@ -1040,6 +1049,7 @@ int App::run() {
       process(event);
     while (SDL_PollEvent(&event))
       process(event);
+    if (modules_window_->take_close_request()) close_modules_window();
     const std::string notice_before = notice_;
     const bool steam_before = steam_pending_;
     const std::string selected_before = selected_;
@@ -1209,6 +1219,7 @@ int App::run() {
       quit_ = true;
     }
     // MODULES-TAB: render before the main VSync present to keep frame pacing stable.
+    render_modules_window();
     SDL_RenderPresent(renderer_);
     last_render_ms = SDL_GetTicks();
     last_present_ns_ = SDL_GetTicksNS();
