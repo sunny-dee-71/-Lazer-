@@ -1,4 +1,5 @@
 #include "launcher/core.h"
+#include "launcher/vr_source.h"
 #ifdef __ANDROID__
 #include "launcher/headset_play.h"
 #endif
@@ -227,7 +228,40 @@ bool Core::newer_build_available(std::string_view id) const {
                          : (!detail->second.live_id.empty() && detail->second.live_id != local->plan.binary_id);
 }
 bool Core::update_available(std::string_view id) const {
+  if (const auto* local = installed(id);
+      local && !local->plan.vr_source_hash.empty()) {
+    const auto release = vr_source_catalog_.find(local->plan.package);
+    return release != vr_source_catalog_.end() &&
+           release->second.hash != local->plan.vr_source_hash;
+  }
   return !update_pinned(id) && newer_build_available(id);
+}
+void Core::set_vr_source_catalog(const std::vector<vr_source::Game>& games) {
+  std::map<std::string, VrSourceRelease> latest;
+  for (const auto& game : games)
+    latest.insert_or_assign(game.package,
+                            VrSourceRelease{game.name, game.hash});
+  vr_source_catalog_ = std::move(latest);
+}
+void Core::install_vr_source(std::string_view package) {
+  if (options_.offline)
+    throw std::runtime_error("Downloads are unavailable in offline mode.");
+  const auto release = vr_source_catalog_.find(std::string(package));
+  if (release == vr_source_catalog_.end())
+    throw std::runtime_error("Refresh the vrSrc catalog before installing.");
+  const auto* current = installed_package(package);
+  if (current) {
+    const auto active = running_.find(current->id());
+    if (active != running_.end() && active->second.process.active())
+      throw std::runtime_error("Close the game before updating or reinstalling it.");
+  }
+  const auto app = current ? current->plan.app_id : std::string(package);
+  const auto name = release->second.name;
+  const auto root = current ? root_of(*current) : settings_.games;
+  downloads_->enqueue_import(app, name, root, {}, "local",
+                             "vrsrc:" + release->second.hash,
+                             std::string(package));
+  on_install_queued();
 }
 void Core::shutdown() {
   if (stopped_)
@@ -2030,7 +2064,7 @@ void Core::launch_game(std::string_view id, std::string_view requested,
   auto preparation = stop_preparation();
   worker_->submit([this, install, app_id, key, runtime, root, details, reply,
                    console, catalog_token, preparation, trial_path,
-                   trial_seconds](std::stop_token stop) -> Worker::Completion {
+                   trial_seconds, dev](std::stop_token stop) -> Worker::Completion {
     try {
       if (preparation) finish_preparation(*preparation);
       if (reply) {
@@ -2080,7 +2114,7 @@ void Core::launch_game(std::string_view id, std::string_view requested,
       if (stop.stop_requested())
         throw std::runtime_error(i18n::tr("Game launch cancelled."));
       return [this, install, app_id, key, runtime, root, console, broker,
-              details, reply, catalog = std::move(catalog), trial_path, trial_seconds] {
+              details, reply, catalog = std::move(catalog), trial_path, trial_seconds, dev] {
         launch_pending_.erase(app_id);
         if (reply && !reply->begin()) {
           game_locks_.erase(app_id);

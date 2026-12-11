@@ -15,6 +15,7 @@ include(${PROJECT_SOURCE_DIR}/cmake/I18n.cmake)
 i18n_add_library(venture_i18n SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/i18n)
 # The launcher without its window (core.h): the GUI and venture-cli share it.
 add_library(venture_launcher_core STATIC core.cpp debug_report.cpp diagnosis.cpp drives.cpp headset_check.cpp host_features.cpp import.cpp mods.cpp sign_in_diag.cpp sign_in_link.cpp store_link.cpp updater.cpp ui/rich_text_parse.cpp ui/text_scripts.cpp)
+target_sources(venture_launcher_core PRIVATE ${LAZER_LAUNCHER_CORE_SOURCES})
 target_link_libraries(venture_launcher_core PUBLIC venture_common venture_ovrplatform venture_i18n)
 if(WIN32)
   target_link_libraries(venture_launcher_core PUBLIC ws2_32)  # sign_in_diag.cpp's test page
@@ -37,6 +38,7 @@ if(ANDROID)
 else()
   add_executable(venture WIN32 ${venture_gui_sources})
 endif()
+target_sources(venture PRIVATE ${LAZER_LAUNCHER_UI_SOURCES})
 # The logos ship inside the executable; assets/venture.svg, assets/steam.svg,
 # assets/discord.svg and assets/heart.svg are their only sources.
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/assets/venture.svg VENTURE_LOGO_SVG)
@@ -85,8 +87,8 @@ if(WIN32)
   set(VERSION_INFO_RESOURCE [=[
 1 ICON "@VENTURE_ICON@"
 1 VERSIONINFO
-FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,@PROJECT_VERSION_TWEAK@
-PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,@PROJECT_VERSION_TWEAK@
+FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L

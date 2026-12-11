@@ -1,6 +1,5 @@
 #pragma once
 #include "common/controls.h"
-#include "common/mods.h"
 #include "common/meta/store.h"
 #include "common/meta/accounts.h"
 #include "common/library/display.h"
@@ -131,6 +130,9 @@ struct Settings {
   // The launcher asks GitHub for a newer release at start; "Not now" skips that version.
   bool check_updates = true;
   std::string dismissed_update;
+  // The optional third-party vrSrc catalog endpoint; the archive password is
+  // kept separately in the encrypted credential store.
+  std::string vr_source_base_uri = "https://go.srcdl1.xyz/";
   // The update channel (Settings > Updates): experimental also offers
   // pre-releases. Each new version that runs sets it from its own version
   // (a "-suffix" pre-release is experimental), so installing either kind of
@@ -237,7 +239,6 @@ struct Settings {
   DisplaySettings display;
   std::map<std::string, DisplaySettings> game_display;
   // DLL-MODS: persisted per-game mod and module state.
-  mods::SavedGameMods game_mods;
   bool runtime_override() const;
   // `games` first, then the other library folders.
   std::vector<fs::path> roots() const;
@@ -245,6 +246,7 @@ struct Settings {
   static Settings load(const fs::path &data);
   void save(const fs::path &data) const;
 };
+bool valid_vr_source_base_uri(std::string_view uri);
 // The Meta VR OS SDK version games are told the headset runs (VENTURE_METAVR_OS_SDK):
 // games that check it refuse an older OS. The newest <version> in Maven's listing of
 // Meta's VR OS Java SDK (0 when none parses); the newest seen, cached in the data

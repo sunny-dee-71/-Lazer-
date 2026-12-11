@@ -7,9 +7,6 @@
 #include "launcher/i18n/i18n.h"
 #include "launcher/vr_source.h"
 #include "launcher/ui/vr_source_view.h"
-// MODULES-TAB: feature-specific UI and window lifecycle.
-#include "launcher/ui/modules/modules_tab.h"
-#include "launcher/ui/modules/modules_window.h"
 #include "common/library/import.h"
 #include "common/download/asset_files.h"
 #include "common/file_ops.h"
@@ -191,9 +188,6 @@ App::App(Options options) : Core(std::move(options)) {
   io.IniFilename = nullptr;
   ui::load_fonts();
   // MODULES-TAB: add the readout font before the shared atlas is built.
-  modules_tab_ = std::make_unique<ui::modules::ModulesTab>();
-  modules_tab_->load_fonts();
-  modules_window_ = std::make_unique<ui::modules::ModulesWindow>();
   theme();
   ImGui_ImplSDL3_InitForSDLRenderer(window_, renderer_);
   ImGui_ImplSDLRenderer3_Init(renderer_);
@@ -317,7 +311,6 @@ App::~App() {
   rclone_setup_.stop();
   vr_source_view_.reset();
   // MODULES-TAB: close the secondary SDL resources before shutdown.
-  close_modules_window();
   shutdown();
   textures_.reset();
   for (auto &[pixels, texture] : logos_)
@@ -915,12 +908,8 @@ int App::run() {
     bool got_event = false;
     auto process = [&](SDL_Event &e) {
       SDL_Window* event_window = SDL_GetWindowFromEvent(&e);
-      // MODULES-TAB: route native-window events through its own ImGui context.
-      const bool modules_event = modules_window_->process_event(e);
-      if (!modules_event) {
-        SDL_ConvertEventToRenderCoordinates(renderer_, &e);
-        ImGui_ImplSDL3_ProcessEvent(&e);
-      }
+      SDL_ConvertEventToRenderCoordinates(renderer_, &e);
+      ImGui_ImplSDL3_ProcessEvent(&e);
       if (e.type == SDL_EVENT_QUIT ||
           (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
            e.window.windowID == SDL_GetWindowID(window_))) {
@@ -1192,7 +1181,6 @@ int App::run() {
       quit_ = true;
     }
     // MODULES-TAB: render before the main VSync present to keep frame pacing stable.
-    render_modules_window();
     SDL_RenderPresent(renderer_);
     last_render_ms = SDL_GetTicks();
     last_present_ns_ = SDL_GetTicksNS();

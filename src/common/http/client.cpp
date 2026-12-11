@@ -472,6 +472,36 @@ bool allowed_release(std::string_view url) {
   }
   return false;
 }
+bool allowed_rclone_release_url(std::string_view url) {
+  try {
+    auto u = parse_url(url);
+    if (u.scheme != "https" || !u.user.empty() || !u.password.empty() ||
+        (!u.port.empty() && u.port != "443"))
+      return false;
+    if (u.host == "release-assets.githubusercontent.com")
+      return u.path.starts_with("/github-production-release-asset/") &&
+             !u.query.empty();
+    if (u.host != "github.com" || !u.query.empty())
+      return false;
+    constexpr std::string_view prefix = "/rclone/rclone/releases/download/";
+    if (!std::string_view(u.path).starts_with(prefix))
+      return false;
+    auto remainder = std::string_view(u.path).substr(prefix.size());
+    const auto slash = remainder.find('/');
+    if (slash == remainder.npos)
+      return false;
+    const auto tag = remainder.substr(0, slash);
+    static const std::regex tag_pattern(R"(v[0-9]+\.[0-9]+\.[0-9]+)");
+    if (!std::regex_match(tag.begin(), tag.end(), tag_pattern))
+      return false;
+    const auto name = remainder.substr(slash + 1);
+    const auto base = "rclone-" + std::string(tag) + "-";
+    return name == base + "windows-amd64.zip" ||
+           name == base + "linux-amd64.zip";
+  } catch (...) {
+  }
+  return false;
+}
 bool allowed_mod_download(std::string_view url) {
   try {
     auto u = parse_url(url);

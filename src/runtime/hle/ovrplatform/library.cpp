@@ -5,6 +5,7 @@
 #include "core/process.h"
 #include "hle/ovrplatform/asset_service.h"
 #include "hle/ovrplatform/broker.h"
+#include "hle/ovrplatform/dev_provider.h"
 #include "hle/ovrplatform/emulated.h"
 #include "hle/ovrplatform/hle.h"
 #include "hle/ovrplatform/progression.h"

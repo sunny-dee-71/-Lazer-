@@ -83,6 +83,12 @@ bool allowed_release(std::string_view url);
 void download_release(std::string url, const fs::path &destination, uint64_t expected,
                       std::stop_token stop, const Progress &progress);
 std::string get_release_text(std::string url, std::stop_token stop = {});
+bool allowed_rclone_release_url(std::string_view url);
+Response get_latest_rclone_release(std::stop_token stop = {});
+std::string get_rclone_license(std::string_view tag, std::stop_token stop = {});
+void download_rclone_release(std::string url, const fs::path &destination,
+                             uint64_t expected, std::stop_token stop,
+                             const Progress &progress);
 // Mod packages and mod loaders from where a mod's manifest says to get them
 // (its dependencies' downloadIfMissing): https on the default port, with no
 // credentials in the URL. No account data is sent.

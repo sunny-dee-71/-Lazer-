@@ -45,6 +45,10 @@ public:
     std::function<std::unique_ptr<import::Source>(std::string_view spec, std::string_view package,
                                                   std::stop_token)>
         open_source;
+    std::function<std::unique_ptr<import::Source>(
+        std::string_view spec, std::string_view package, std::stop_token,
+        const Progress&)>
+        open_source_with_progress;
     // Bytes of a delivery file by a range request (http::delivery_range).
     std::function<std::string(std::string, uint64_t, uint64_t, std::stop_token)> range;
   };

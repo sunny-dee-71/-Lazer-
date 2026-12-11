@@ -19,12 +19,6 @@
 #include <map>
 #include <memory>
 
-// MODULES-TAB: forward declarations for isolated UI components.
-namespace venture::launcher::ui::modules {
-class ModulesTab;
-class ModulesWindow;
-}
-
 namespace venture::launcher {
 class VrSourceView;
 // Controls: which host controller input each Quest input reaches, for one controller
@@ -64,9 +58,6 @@ private:
   void tick() override;
   SDL_Window *window_ = nullptr;
   SDL_Renderer *renderer_ = nullptr;
-  // MODULES-TAB: app-owned feature components.
-  std::unique_ptr<ui::modules::ModulesTab> modules_tab_;
-  std::unique_ptr<ui::modules::ModulesWindow> modules_window_;
   uint32_t wake_event_ = 0;
   std::unique_ptr<TextureCache> textures_;
   std::unique_ptr<VrSourceView> vr_source_view_;

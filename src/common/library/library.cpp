@@ -928,6 +928,9 @@ Settings Settings::load(const fs::path &data) {
   s.console = field(j, "launchWithConsole") == true;
   s.check_updates = field(j, "checkForUpdates") != false;
   s.dismissed_update = str(j, "dismissedUpdate");
+  if (const auto uri = str(j, "vrSourceBaseUri");
+      valid_vr_source_base_uri(uri))
+    s.vr_source_base_uri = uri;
   s.experimental_updates = str(j, "updateChannel") == "experimental";
   if (auto version = str(j, "lastRunVersion"); version.size() <= 64) s.last_run_version = version;
   s.add_games_to_steam = field(j, "addGamesToSteam") != false;
@@ -945,7 +948,6 @@ Settings Settings::load(const fs::path &data) {
     for (const auto &[id, value] : games_display.items())
       if (auto d = display_from_json(value, true); d != game_display_defaults()) s.game_display[id] = d;
   // DLL-MODS: keep persistence validation in the feature module.
-  s.game_mods = mods::load_game_settings(j);
   if (const auto &layers = field(j, "vulkanLayers"); layers.is_array())
     for (const auto &layer : layers)
       if (layer.is_string() && !layer.get<std::string>().empty() &&
@@ -992,6 +994,7 @@ void Settings::save(const fs::path &data) const {
          {"launchWithConsole", console},
          {"checkForUpdates", check_updates},
          {"dismissedUpdate", dismissed_update},
+         {"vrSourceBaseUri", vr_source_base_uri},
          {"updateChannel", experimental_updates ? "experimental" : "stable"},
          {"lastRunVersion", last_run_version},
          {"addGamesToSteam", add_games_to_steam},
@@ -1034,7 +1037,6 @@ void Settings::save(const fs::path &data) const {
     if (d != game_display_defaults()) games_display[id] = display_to_json(d);
   if (!games_display.empty()) j["gameDisplay"] = std::move(games_display);
   // DLL-MODS: serialize feature-owned settings.
-  mods::save_game_settings(j, game_mods);
   if (!vulkan_layers.empty()) j["vulkanLayers"] = vulkan_layers;
   if (!libraries.empty()) {
     Json folders = Json::array();

@@ -1377,6 +1377,7 @@ void App::draw_library() {
     const bool pinned_upd = local && update_pinned(g.id);
     const bool newer_build = local && !downloading && newer_build_available(g.id);
     const bool update = newer_build && !pinned_upd;
+    const bool source_update = local && !local->plan.vr_source_hash.empty();
     const bool can_update = update && !running && session_ && !options_.offline;
 
     // Art tile: smooth sub-pixel hover lift with subtle press settle, ambient
@@ -1926,7 +1927,7 @@ void App::draw_game_page() {
       // As much room between the rule and the row as between the row and the
       // card's bottom edge (the card's padding less the item spacing it drops).
       ImGui::Dummy({0, std::max(0.f, s(24) - 2 * ImGui::GetStyle().ItemSpacing.y)});
-      draw_owner(g, local != nullptr, control_w);
+      draw_owner(g, local != nullptr, false, control_w);
       ImGui::EndGroup();
     }
     {
@@ -2707,6 +2708,9 @@ void App::draw_game_details(const meta::Game& g, float width) {
 void App::draw_owner(const meta::Game& g, bool installed, bool imported, float w) {
   auto owners = game_owners(g.id);
   std::string key = owner_for(g.id);
+  std::vector<std::string> choices = owners;
+  if (imported && std::ranges::find(choices, "local") == choices.end())
+    choices.push_back("local");
   const AccountView* a = account(key);
   if (!a) return;
   bool pick = owners.size() > 1;
@@ -7867,4 +7871,3 @@ void App::draw_device_rows(const meta::Game* game, bool gear) {
 }  // namespace venture::launcher
 
 // MODULES-TAB: keep the Mods page implementation in its feature folder.
-#include "launcher/ui/modules/mods_page.inl"

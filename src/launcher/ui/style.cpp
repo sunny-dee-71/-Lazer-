@@ -51,7 +51,8 @@ struct SmoothScrollState {
   bool active = false;
   bool precision_mode = false;
 };
-std::unordered_map<ImGuiID, AnimState> g_anim;
+std::unordered_map<ImGuiContext*, std::unordered_map<ImGuiID, AnimState>>
+    g_anim;
 std::unordered_map<ImGuiID, SpringState> g_spring;
 std::unordered_map<ImGuiID, SmoothScrollState> g_scroll;
 float g_wheel_y = 0;
