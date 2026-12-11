@@ -366,6 +366,9 @@ void update_module_settings(RuntimeMod& runtime, const Json& next) {
       else
         disable_module(runtime, registered);
     }
+    if (!is_mod_enabled)
+      for (const auto& declared : runtime.manifest.modules)
+        lazer::mods::remove_shader_overrides(shader_owner(runtime, declared.id));
   } else if (is_mod_enabled) {
     for (const auto& registered : runtime.modules) {
       const auto* declared = find_module(runtime, registered.module_id);
@@ -374,6 +377,8 @@ void update_module_settings(RuntimeMod& runtime, const Json& next) {
       const bool is_enabled = module_enabled(next, registered.module_id);
       if (was_enabled && !is_enabled) {
         disable_module(runtime, registered);
+        lazer::mods::remove_shader_overrides(
+            shader_owner(runtime, registered.module_id));
       } else if (!was_enabled && is_enabled) {
         enable_module(runtime, registered, next);
       } else if (is_enabled && registered.on_setting_changed) {
@@ -386,6 +391,15 @@ void update_module_settings(RuntimeMod& runtime, const Json& next) {
           if (setting && before.at(setting->id) != after.at(setting->id))
             setting_changed(registered, *declared, id, next);
         }
+      }
+    }
+    if (!is_mod_enabled) {
+      for (const auto& declared : runtime.manifest.modules)
+        lazer::mods::remove_shader_overrides(shader_owner(runtime, declared.id));
+    } else {
+      for (const auto& declared : runtime.manifest.modules) {
+        if (!module_enabled(next, declared.id))
+          lazer::mods::remove_shader_overrides(shader_owner(runtime, declared.id));
       }
     }
   }
@@ -427,7 +441,7 @@ void watch_settings(std::stop_token stop, fs::path data,
         enable_module(*runtime, module, runtime->saved);
   started.set_value();
   while (!stop.stop_requested()) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
     if (stop.stop_requested()) break;
     std::string current_contents;
     try {
@@ -444,6 +458,8 @@ void watch_settings(std::stop_token stop, fs::path data,
     if (have_snapshot && current_contents == last_contents) continue;
     try {
       const auto settings = library::Settings::load(data);
+      log::info("mod", "Live mod settings changed for {}.",
+                process_config().package);
       sync_loaded_mods(settings);
       last_contents = std::move(current_contents);
       have_snapshot = true;
