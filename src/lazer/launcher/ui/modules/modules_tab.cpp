@@ -395,6 +395,8 @@ void ModulesTab::draw_modules(
                   module_state[setting.id] = std::clamp(
                       setting.minimum + steps * setting.step,
                       setting.minimum, setting.maximum);
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
                   save();
                 }
                 ImGui::SameLine(0, ui::s(10));
