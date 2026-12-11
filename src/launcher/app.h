@@ -389,7 +389,7 @@ private:
   void request_install(const meta::Game &game);
   void request_versions(const meta::Game &game);
   void draw_addons(const meta::Game &game, float width);
-  void draw_owner(const meta::Game& game, bool installed, bool imported, float width);
+  void draw_owner(const meta::Game& game, bool installed, float width);
   void smoke_install();
   void smoke_import();
   // Settings' text fields applied (launcher::Core::apply_settings).

@@ -1929,7 +1929,7 @@ void App::draw_game_page() {
       // As much room between the rule and the row as between the row and the
       // card's bottom edge (the card's padding less the item spacing it drops).
       ImGui::Dummy({0, std::max(0.f, s(24) - 2 * ImGui::GetStyle().ItemSpacing.y)});
-      draw_owner(g, local != nullptr, false, control_w);
+      draw_owner(g, local != nullptr, control_w);
       ImGui::EndGroup();
     }
     {
@@ -2817,13 +2817,13 @@ void App::draw_game_details(const meta::Game& g, float width) {
 
 // "Playing as" / "Owned by" pill. It opens a per-game account picker when
 // multiple choices apply.
-void App::draw_owner(const meta::Game& g, bool installed, bool imported, float w) {
+void App::draw_owner(const meta::Game& g, bool installed, float w) {
   auto owners = game_owners(g.id);
   std::string key = play_key(g.id);
   if (key.empty()) key = owner_for(g.id);
   std::vector<std::string> choices = owners;
   const bool no_account = key == "local";
-  if ((imported || no_account) && std::ranges::find(choices, "local") == choices.end())
+  if (std::ranges::find(choices, "local") == choices.end())
     choices.push_back("local");
   const AccountView* a = account(key);
   if (!a && !no_account) return;
@@ -2892,8 +2892,9 @@ void App::draw_owner(const meta::Game& g, bool installed, bool imported, float w
                 usable ? color::text3 : color::warning, state);
       if (k == key) draw_glyph(pdl, icons::check, kSmall, {q.x + rw - s(20), q.y + rh * 0.5f}, color::accent_text);
       if (chosen) {
-        if (imported || no_account) {
-          play_pick_[g.id] = k;
+        if (k == "local") {
+          play_pick_[g.id] = "local";
+          owner_pick_.erase(g.id);
         } else {
           owner_pick_[g.id] = k;
           play_pick_.erase(g.id);
