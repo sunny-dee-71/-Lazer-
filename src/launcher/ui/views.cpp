@@ -2821,6 +2821,7 @@ void App::draw_owner(const meta::Game& g, bool installed, float w) {
   auto owners = game_owners(g.id);
   std::string key = play_key(g.id);
   if (key.empty()) key = owner_for(g.id);
+  if (key.empty()) key = "local";
   std::vector<std::string> choices = owners;
   const bool no_account = key == "local";
   if (std::ranges::find(choices, "local") == choices.end())
