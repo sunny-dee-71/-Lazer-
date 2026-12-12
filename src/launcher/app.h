@@ -296,7 +296,7 @@ private:
     fs::path file;
   };
   std::vector<ModPick> mod_picks_;  // under import_mutex_
-  // MODULES-TAB: Mods summary and nested DLL/Frida page hooks.
+  // MODULES-TAB: Mods summary and nested DLL page hooks.
   struct ModsSummary {
     double checked = -1;
     int active = 0, unused = 0;

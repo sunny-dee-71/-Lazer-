@@ -72,7 +72,9 @@ void boundary(GuestThread& thread, std::string_view function, bool completed) {
   auto first_ns = first_frame_ns.load();
   if (first_ns < 0) return;
   std::string name;
-  if (threads::describe(thread.pthread_self, nullptr, nullptr, &name) || name != "UnityMain") return;
+  if (!threads::describe(thread.pthread_self, nullptr, nullptr, &name) ||
+      name != "UnityMain")
+    return;
   struct State {
     Clock::time_point next_poll{};
     std::set<std::string> done;

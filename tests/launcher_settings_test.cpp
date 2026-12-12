@@ -96,8 +96,7 @@ TEST_CASE("DLL mod settings survive a settings round trip") {
   Profile profile;
   const Json mod_state{
       {"enabled", true},
-      {"modules", {{"graphics", {{"quality", "high"}}}}},
-      {"fridaScripts", {{"scripts/overlay.js", false}}}};
+      {"modules", {{"graphics", {{"quality", "high"}}}}}};
   paths::atomic_write(
       profile.root / "settings.json",
       Json{{"gameMods", {{"com.example.game", {{"example.mod", mod_state}}}}}}

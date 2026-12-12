@@ -88,7 +88,7 @@ void App::draw_mods(const fs::path& install, const std::string& app_id,
     if (ordered_mods.empty()) {
       text(fonts().semibold, kBody, color::text, "No mods installed.");
       text(fonts().regular, kSmall, color::text2,
-           "Add a compatible DLL or Frida script-only mod to this game's mods folder.");
+           "Add a compatible DLL mod to this game's mods folder.");
     }
     for (const auto* installed : ordered_mods) {
       ImGui::PushID(paths::utf8(installed->file.filename()).c_str());
@@ -120,26 +120,6 @@ void App::draw_mods(const fs::path& install, const std::string& app_id,
           save();
         }
       });
-      if (!manifest.frida.scripts.empty()) {
-        gap(8);
-        text(fonts().semibold, kSmall, color::text,
-             std::format("Frida scripts ({})", manifest.frida.scripts.size()));
-        for (const auto& script : manifest.frida.scripts)
-          text(fonts().regular, kSmall, color::text2,
-               script.name + " - " + script.path);
-        if (!installed->frida_error.empty())
-          text(fonts().regular, kSmall, color::warning,
-               "Frida script validation failed: " + installed->frida_error);
-        else if (!mod_enabled)
-          text(fonts().regular, kSmall, color::text3,
-               "Scripts will not load while this mod is disabled.");
-        else if (!manifest.frida.enabled)
-          text(fonts().regular, kSmall, color::text3,
-               "Scripts are disabled in the manifest.");
-        else
-          text(fonts().regular, kSmall, color::text3,
-               "Execution requires a configured Frida JavaScript runtime backend.");
-      }
       end_card();
       gap(12);
       ImGui::PopID();

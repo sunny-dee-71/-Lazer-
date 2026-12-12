@@ -18,7 +18,6 @@
 #include "core/linker_runtime.h"
 #include "core/process_runtime.h"
 #include "core/mod_loader.h"
-#include "lazer/runtime/core/frida_backend.h"
 #include "core/thread_runtime.h"
 #include "core/libc_lifecycle.h"
 #include "core/elf.h"
@@ -675,9 +674,7 @@ int main(int argc, char** argv) {
     venture::initialize_diagnostic_trace();
     venture::configure_game(game, package,
                        account_key.empty() ? "local" : account_key);
-    venture::QuickJSFridaBackend frida_backend;
-    venture::configure_frida_script_backend(&frida_backend);
-    // Load DLL/Frida mods and register their shader targets before Vulkan/HLE
+    // Load DLL mods and register their shader targets before Vulkan/HLE
     // libraries are registered for this game process.
     venture::GameModsLifetime game_mods_lifetime;
     if (!inspect) stop_preparation();

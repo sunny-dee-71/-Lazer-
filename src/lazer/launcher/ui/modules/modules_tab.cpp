@@ -274,8 +274,7 @@ void ModulesTab::draw_modules(
   ordered.reserve(installed.size());
   for (const auto& entry : installed)
     if (entry.manifest && entry.manifest->package == package &&
-        (!entry.manifest->modules.empty() ||
-         !entry.manifest->frida.scripts.empty()))
+        !entry.manifest->modules.empty())
       ordered.push_back(&entry);
   std::ranges::sort(ordered, [](const auto* a, const auto* b) {
     if (a->manifest->name != b->manifest->name)
@@ -285,9 +284,9 @@ void ModulesTab::draw_modules(
 
   if (ordered.empty()) {
     ui::text(ui::fonts().semibold, ui::kBody, color::text,
-             "No module or Frida script controls available");
+             "No module controls available");
     ui::text(ui::fonts().regular, ui::kSmall, color::text2,
-             "DLL module controls appear here; script-only mods are managed in the Install Mods tab.");
+             "DLL module controls appear here.");
     return;
   }
 
@@ -478,44 +477,6 @@ void ModulesTab::draw_modules(
       ImGui::PopID();
     }
 
-    if (!manifest.frida.scripts.empty()) {
-      ui::gap(4);
-      ui::text(ui::fonts().semibold, ui::kBody, color::text, "Frida scripts");
-      if (!manifest.frida.enabled) {
-        ui::text(ui::fonts().regular, ui::kSmall, color::text3,
-                 "Frida scripts are disabled in this mod's manifest.");
-      } else {
-        ui::text(ui::fonts().regular, ui::kSmall, color::text3,
-                 "Toggles call each script's enable() or disable() method live when a runtime backend is configured.");
-        for (const auto& script : manifest.frida.scripts) {
-          ImGui::PushID(script.path.c_str());
-          Json& script_states = mod["fridaScripts"];
-          if (!script_states.is_object())
-            script_states = Json::object();
-          Json& saved_enabled = script_states[script.path];
-          if (!saved_enabled.is_boolean())
-            saved_enabled = script.enabled;
-          bool script_enabled = saved_enabled.get<bool>();
-
-          setting_row(script.name, ui::s(44), ui::s(24), [&] {
-            ImGui::BeginDisabled(!mod_enabled);
-            if (ui::toggle("frida-script-enabled", &script_enabled)) {
-              saved_enabled = script_enabled;
-              save();
-            }
-            ImGui::EndDisabled();
-          });
-          ui::text(ui::fonts().regular, ui::kSmall, color::text2,
-                   script.path);
-          if (!script.description.empty())
-            ui::text(ui::fonts().regular, ui::kSmall, color::text3,
-                     script.description);
-          ImGui::PopID();
-        }
-      }
-      ui::text(ui::fonts().regular, ui::kSmall, color::text3,
-               "Execution requires a configured Frida JavaScript runtime backend.");
-    }
     end_card();
     ui::gap(12);
     ImGui::PopID();

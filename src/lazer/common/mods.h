@@ -26,32 +26,16 @@ struct Module {
   std::string id, name, description;
   std::vector<Setting> settings;
 };
-struct FridaScriptConfig {
-  std::string path, name, description;
-  bool enabled{true};
-};
-struct FridaConfig {
-  bool enabled{};
-  std::vector<FridaScriptConfig> scripts;
-};
-struct FridaScript {
-  std::string name;
-  fs::path file;
-  std::optional<std::string> embedded_source;
-};
 struct Manifest {
   std::string id, name, version, package, binary;
   std::uint32_t api_version{};
   std::vector<std::string> architectures;
   std::vector<std::string> shader_targets;
   std::vector<Module> modules;
-  FridaConfig frida;
 };
 struct Installed {
   fs::path file;
   std::optional<Manifest> manifest;
-  std::vector<FridaScript> frida_scripts;
-  std::string frida_error;
   std::string error;
 };
 struct ShaderOverride {
@@ -69,12 +53,6 @@ bool obb_mods_enabled(const SavedGameMods& game_mods,
                       std::string_view package);
 std::optional<Manifest> parse_manifest(const Json& json, const fs::path& file,
                                        std::string* error = nullptr);
-std::optional<Manifest> parse_script_manifest(
-    const Json& json, const fs::path& mod_directory, std::string_view package,
-    std::string* error = nullptr);
-std::optional<std::vector<fs::path>> resolve_frida_scripts(
-    const Manifest& manifest, const fs::path& mod_directory,
-    std::string* error = nullptr);
 Json module_values(const Module& module, const Json& saved);
 std::vector<Installed> scan(const fs::path& directory);
 bool register_shader_override(std::string owner, std::string entry_point,
