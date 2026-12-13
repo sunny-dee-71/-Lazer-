@@ -5,6 +5,7 @@
 #include <array>
 #include <bit>
 #include <cstdint>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <mutex>
@@ -65,6 +66,12 @@ class GuestThread {
   void count_wait_unwind_instruction();
   // The guest thread bound to the calling host thread, or nullptr.
   static GuestThread* current();
+  // Synchronously run host work at a safe JIT yield on the process main thread.
+  // With `allow_inline`, the work runs on the calling host thread when no
+  // guest main thread is running (mods need this between runs and after the
+  // main thread retires).
+  static void run_on_main_thread(std::function<void()> work,
+                                 bool allow_inline = false);
   // The calling host thread's guest thread, creating one (guest stack, TLS
   // block, Cpu, tid) if the host thread has none yet. Used when host-created
   // threads enter guest code: JVM threads calling native methods, audio

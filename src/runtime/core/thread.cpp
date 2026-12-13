@@ -49,6 +49,7 @@
 #include <bitset>
 #include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <future>
 #include <map>
 #include <mutex>
@@ -59,6 +60,65 @@
 namespace venture {
 namespace {
 thread_local GuestThread* current_thread = nullptr;
+struct MainThreadWork {
+  std::function<void()> run;
+  std::function<void(std::exception_ptr)> cancel;
+};
+std::mutex main_thread_work_mutex;
+// Serializes main-thread work items with work that runs inline because no
+// guest main thread is running.
+std::recursive_mutex guest_work_mutex;
+std::condition_variable main_thread_work_drained;
+GuestThread* main_guest_thread = nullptr;
+std::deque<MainThreadWork> main_thread_work;
+std::size_t main_thread_work_callers = 0;
+std::size_t main_thread_run_depth = 0;
+bool main_thread_running = false;
+struct MainThreadRun {
+  GuestThread* thread;
+  bool active = false;
+  explicit MainThreadRun(GuestThread& value) : thread(&value) {
+    std::lock_guard lock(main_thread_work_mutex);
+    if (main_guest_thread == thread) {
+      ++main_thread_run_depth;
+      main_thread_running = true;
+      active = true;
+    }
+  }
+  ~MainThreadRun() {
+    if (!active) return;
+    std::deque<MainThreadWork> cancelled_work;
+    {
+      std::lock_guard lock(main_thread_work_mutex);
+      if (main_guest_thread == thread && main_thread_run_depth &&
+          --main_thread_run_depth == 0) {
+        main_thread_running = false;
+        cancelled_work.swap(main_thread_work);
+      }
+    }
+    for (auto& item : cancelled_work)
+      item.cancel(std::make_exception_ptr(
+          std::runtime_error("guest main thread left guest execution")));
+  }
+};
+void retire_main_thread(GuestThread& thread) {
+  if (thread.tid() != 1) return;
+  std::deque<MainThreadWork> cancelled_work;
+  {
+    std::lock_guard lock(main_thread_work_mutex);
+    if (main_guest_thread == &thread) {
+      main_guest_thread = nullptr;
+      main_thread_running = false;
+      main_thread_run_depth = 0;
+      cancelled_work.swap(main_thread_work);
+    }
+  }
+  for (auto& item : cancelled_work)
+    item.cancel(std::make_exception_ptr(
+        std::runtime_error("guest main thread is shutting down")));
+  std::unique_lock lock(main_thread_work_mutex);
+  main_thread_work_drained.wait(lock, [] { return main_thread_work_callers == 0; });
+}
 const bool wait_unwind_counts = environment::getenv("VENTURE_WAIT_UNWIND_COUNTS") != nullptr;
 const bool registry_tracking = startup_diagnostics::enabled || (startup_diagnostics::first_frame_snapshot_configured() && startup_diagnostics::first_frame_timeout_seconds() > 0);
 RegistryMutex registry_mutex{registry_tracking};
@@ -109,6 +169,64 @@ bool shutting_down = false;
 struct GuestCallReturned { int depth; };
 }
 GuestThread* GuestThread::current() { return current_thread; }
+void GuestThread::run_on_main_thread(std::function<void()> work,
+                                    bool allow_inline) {
+  if (!work) throw std::invalid_argument("empty main-thread work item");
+  bool already_on_main = false;
+  {
+    std::lock_guard lock(main_thread_work_mutex);
+    already_on_main = current_thread && current_thread == main_guest_thread;
+  }
+  if (already_on_main) {
+    work();
+    return;
+  }
+
+  auto completion = std::make_shared<std::promise<void>>();
+  auto ready = completion->get_future();
+  GuestThread* target = nullptr;
+  {
+    std::lock_guard lock(main_thread_work_mutex);
+    target = main_guest_thread;
+    if (target && target->has_cpu() && main_thread_running) {
+      main_thread_work.push_back({
+          [work = std::move(work), completion] {
+            try {
+              work();
+              completion->set_value();
+            } catch (...) {
+              completion->set_exception(std::current_exception());
+            }
+          },
+          [completion](std::exception_ptr error) {
+            completion->set_exception(std::move(error));
+          }});
+      ++main_thread_work_callers;
+    } else {
+      target = nullptr;
+    }
+  }
+
+  if (!target) {
+    if (!allow_inline)
+      throw std::runtime_error("guest main thread is not available");
+    // The guest main thread is retired, suspended, or between runs. Mod memory
+    // helpers must still work, so run the item on the calling host thread. The
+    // mutex keeps this serialized with work that runs on the main thread.
+    std::lock_guard lock(guest_work_mutex);
+    work();
+    return;
+  }
+
+  struct CallerLease {
+    ~CallerLease() {
+      std::lock_guard lock(main_thread_work_mutex);
+      if (--main_thread_work_callers == 0) main_thread_work_drained.notify_all();
+    }
+  } lease;
+  target->interrupt();
+  ready.get();
+}
 GuestThread& GuestThread::adopt_current() {
   if (current_thread) return *current_thread;
   // The heap's TLS owner must outlive adopted's destructor, which can run
@@ -133,6 +251,7 @@ GuestThread::GuestThread(std::int32_t tid)
   RegistryLock lock(registry_mutex); resources.emplace(this, Resources{});
 }
 GuestThread::~GuestThread() {
+  retire_main_thread(*this);
   hot_spots::detach(*this);
   process_image::thread_detached(*this);
   if (current_thread == this && cpu_) {
@@ -207,6 +326,12 @@ void GuestThread::attach_locked() {
   Dynarmic::SetCompileMarker(&jit_compiling);
   host_tid.store(platform::profile_thread_id(), std::memory_order_relaxed);
   live_threads.emplace(tid_, this);
+  if (tid_ == 1) {
+    std::lock_guard work_lock(main_thread_work_mutex);
+    if (main_guest_thread && main_guest_thread != this)
+      throw std::runtime_error("guest main thread is already attached");
+    main_guest_thread = this;
+  }
   frame_cpu::attach(tid_);
   profile::attach(*this);
   hot_spots::attach(*this);
@@ -225,6 +350,9 @@ void GuestThread::count_wait_unwind_instruction() {
   }
 }
 void GuestThread::detach_from_current_host_thread() {
+  if (current_thread != this)
+    throw std::runtime_error("guest detach on wrong host thread");
+  retire_main_thread(*this);
   if (wait_unwind_counts && cpu_ && cpu_->isa() == GuestIsa::a32)
     log::info("wait-unwind", "tid={} total_occurrences={} total_instructions={}", tid_, wait_unwind_occurrences, wait_unwind_instructions);
   guest_heap::DetachedThreadHeap retired_heap;
@@ -333,6 +461,7 @@ GuestCallResult GuestThread::call64(GuestAddr fn, const GuestCallArgs& args) {
   } catch (...) { signals::note_unwinding_guest_call(*this); saved.restore(*cpu_); --call_depth_; throw; }
 }
 void GuestThread::run_until_return(int depth) {
+  MainThreadRun main_run(*this);
   // Guest FP status lives in the CPU. Keep the surrounding host environment
   // separate across the entire guest call, including its slow HLE dispatches.
   // Clearing inherited host flags once also avoids needless MXCSR changes on
@@ -385,6 +514,18 @@ template<GuestIsa Isa, bool Profile> void GuestThread::run_for_isa(int depth) {
         if constexpr (Profile) { profile::Activity activity(profile::jit); return observe_wait_unwind ? cpu_->step() : cpu_->run(); }
         else return observe_wait_unwind ? cpu_->step() : cpu_->run();
       }();
+      if (result == CpuExit::HaltRequested) interrupted.store(false);
+      if (tid_ == 1 && result == CpuExit::HaltRequested) {
+        std::deque<MainThreadWork> work;
+        {
+          std::lock_guard lock(main_thread_work_mutex);
+          if (main_guest_thread == this) work.swap(main_thread_work);
+        }
+        for (auto& item : work) {
+          std::lock_guard work_lock(guest_work_mutex);
+          item.run();
+        }
+      }
       if (shutdown_trace::enabled) shutdown_trace::publish(*this);
       ++cpu_exits;
       if (startup_diagnostics::enabled) startup_diagnostics::sample(*this, *cpu_);
@@ -431,7 +572,7 @@ template<GuestIsa Isa, bool Profile> void GuestThread::run_for_isa(int depth) {
             hle::deliver_memory_fault(*this, static_cast<hle::FunctionId>(cpu_->hle_call_id()), fault);
           }
           break;
-        case CpuExit::HaltRequested: interrupted.store(false); break;
+        case CpuExit::HaltRequested: break;
         case CpuExit::MemoryFault: {
           const auto fault = cpu_->fault();
           const auto access = fault.execute ? kProtExec : fault.write ? kProtWrite : kProtRead;
