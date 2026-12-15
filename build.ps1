@@ -132,35 +132,43 @@ $logBox.WordWrap = $false
 $logBox.ScrollBars = [System.Windows.Forms.ScrollBars]::Both
 $logBox.Font = New-Object System.Drawing.Font("Consolas", 9)
 $logBox.Location = New-Object System.Drawing.Point(16, 136)
-$logBox.Size = New-Object System.Drawing.Size(710, 340)
+$logBox.Size = New-Object System.Drawing.Size(710, 320)
 $logBox.Anchor = "Top, Bottom, Left, Right"
 $form.Controls.Add($logBox)
 
 $statusLabel = New-Object System.Windows.Forms.Label
 $statusLabel.Text = "Ready"
-$statusLabel.Location = New-Object System.Drawing.Point(16, 490)
+$statusLabel.Location = New-Object System.Drawing.Point(16, 466)
 $statusLabel.AutoSize = $true
 $statusLabel.Anchor = "Bottom, Left"
 $form.Controls.Add($statusLabel)
 
 $startButton = New-Object System.Windows.Forms.Button
 $startButton.Text = "Start"
-$startButton.Location = New-Object System.Drawing.Point(540, 484)
+$startButton.Location = New-Object System.Drawing.Point(540, 490)
 $startButton.Size = New-Object System.Drawing.Size(86, 30)
 $startButton.Anchor = "Bottom, Right"
 $form.Controls.Add($startButton)
 
 $cancelButton = New-Object System.Windows.Forms.Button
 $cancelButton.Text = "Cancel"
-$cancelButton.Location = New-Object System.Drawing.Point(636, 484)
+$cancelButton.Location = New-Object System.Drawing.Point(636, 490)
 $cancelButton.Size = New-Object System.Drawing.Size(90, 30)
 $cancelButton.Anchor = "Bottom, Right"
 $cancelButton.Enabled = $false
 $form.Controls.Add($cancelButton)
 
+$bootstrapButton = New-Object System.Windows.Forms.Button
+$bootstrapButton.Text = "Run bootstrapper"
+$bootstrapButton.Location = New-Object System.Drawing.Point(16, 490)
+$bootstrapButton.Size = New-Object System.Drawing.Size(190, 30)
+$bootstrapButton.Anchor = "Bottom, Left"
+$form.Controls.Add($bootstrapButton)
+
 $script:BuildLogBox = $logBox
 $script:BuildStatusLabel = $statusLabel
 $script:BuildStartButton = $startButton
+$script:BuildBootstrapButton = $bootstrapButton
 $script:BuildCancelButton = $cancelButton
 $script:BuildActionBox = $actionBox
 $script:BuildConfigBox = $configBox
@@ -179,6 +187,67 @@ $script:BuildState = [pscustomobject]@{
     Installer = $false
     Makensis = $null
     Preset = ""
+    Bootstrapping = $false
+}
+
+function Get-MissingBuildTools {
+    $required = @(
+        ".deps\cmake\bin\cmake.exe",
+        ".deps\ninja\ninja.exe",
+        ".deps\llvm-mingw\bin\clang.exe",
+        ".deps\llvm-mingw\bin\clang++.exe",
+        ".deps\llvm-mingw\bin\llvm-readobj.exe",
+        ".deps\jdk\bin\java.exe",
+        ".deps\framework-res\android-32.hierarchy.tsv",
+        ".deps\framework-res\root\venture\android-32\resources.arsc"
+    )
+    $missing = @()
+    foreach ($relative in $required) {
+        $path = Join-Path $script:BuildRoot $relative
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            $missing += $relative
+        }
+    }
+    if (-not (Test-Path -Path (Join-Path $script:BuildRoot ".deps\angle\*\bin\libEGL.dll") -PathType Leaf)) {
+        $missing += ".deps\angle\...\bin\libEGL.dll"
+    }
+    return $missing
+}
+
+function Find-PythonCommand {
+    foreach ($name in @("python.exe", "python3.exe")) {
+        $command = Get-Command $name -ErrorAction SilentlyContinue
+        if ($command) {
+            return @{ Executable = $command.Source; Arguments = @() }
+        }
+    }
+    $py = Get-Command "py.exe" -ErrorAction SilentlyContinue
+    if ($py) {
+        return @{ Executable = $py.Source; Arguments = @("-3") }
+    }
+    foreach ($preset in @("windows-release", "windows-debug")) {
+        $cache = Join-Path $script:BuildRoot ("build\" + $preset + "\CMakeCache.txt")
+        if (-not (Test-Path -LiteralPath $cache -PathType Leaf)) { continue }
+        $match = [regex]::Match((Get-Content -LiteralPath $cache -Raw),
+            '(?m)^_?Python3_EXECUTABLE:[^=]*=(.+)$')
+        if ($match.Success) {
+            $path = $match.Groups[1].Value.Trim()
+            if (Test-Path -LiteralPath $path -PathType Leaf) {
+                return @{ Executable = $path; Arguments = @() }
+            }
+        }
+    }
+    return $null
+}
+
+function Update-BootstrapButton {
+    $missing = @(Get-MissingBuildTools)
+    if ($missing.Count -gt 0) {
+        $script:BuildBootstrapButton.Text = "Run bootstrapper"
+    } else {
+        $script:BuildBootstrapButton.Text = "Re-run bootstrapper"
+    }
+    $script:BuildBootstrapButton.Enabled = -not $script:BuildState.Runner
 }
 
 function Write-BuildLog {
@@ -199,6 +268,7 @@ function Complete-Build {
     $script:BuildStartButton.Enabled = $true
     $script:BuildCancelButton.Enabled = $false
     $script:BuildActionBox.Enabled = $true
+    Update-BootstrapButton
     $script:BuildConfigBox.Enabled = $script:BuildActionBox.SelectedIndex -eq 0 -or
         $script:BuildActionBox.SelectedIndex -eq 2
     if ($Message) {
@@ -223,6 +293,15 @@ function Start-NextBuildStep {
         return
     }
     if ($state.Index -ge $state.Steps.Count) {
+        if ($state.Bootstrapping) {
+            $missing = @(Get-MissingBuildTools)
+            if ($missing.Count -gt 0) {
+                Complete-Build "Bootstrap incomplete" ("Build tools still missing: " + ($missing -join ", "))
+            } else {
+                Complete-Build "Bootstrap complete" "Bootstrapper finished. Build tools are ready."
+            }
+            return
+        }
         if ($state.Package) {
             $outputs = @()
             if ($state.Zip) {
@@ -326,24 +405,19 @@ $script:BuildTimer.add_Tick({
 }.GetNewClosure())
 
 $startButton.add_Click({
-    if (-not (Test-Path -LiteralPath $cmake -PathType Leaf)) {
+    $missingTools = @(Get-MissingBuildTools)
+    if ($missingTools.Count -gt 0) {
         [System.Windows.Forms.MessageBox]::Show(
-            "The pinned CMake toolchain is missing. Run: python tools\bootstrap.py",
+            ("Build tools are missing:`r`n" + ($missingTools -join "`r`n") +
+                "`r`n`r`nClick Run bootstrapper to install them."),
             "Build tools missing", [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+            [System.Windows.Forms.MessageBoxIcon]::Warning) | Out-Null
         return
     }
     $actionIndex = $actionBox.SelectedIndex
     $package = $actionIndex -gt 0
     $zip = $actionIndex -eq 1 -or $actionIndex -eq 3
     $installer = $actionIndex -eq 2 -or $actionIndex -eq 3
-    if ($package -and -not (Test-Path -LiteralPath $readobj -PathType Leaf)) {
-        [System.Windows.Forms.MessageBox]::Show(
-            "llvm-readobj is missing from .deps\llvm-mingw\bin. Run: python tools\bootstrap.py",
-            "Build tools missing", [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
-        return
-    }
     $makensis = $null
     if ($installer) {
         $makensisCandidates = @(
@@ -368,6 +442,7 @@ $startButton.add_Click({
     $logBox.Clear()
     $statusLabel.Text = "Working..."
     $startButton.Enabled = $false
+    $bootstrapButton.Enabled = $false
     $cancelButton.Enabled = $true
     $actionBox.Enabled = $false
     $configBox.Enabled = $false
@@ -403,6 +478,60 @@ $startButton.add_Click({
     $script:BuildState.Installer = $installer
     $script:BuildState.Makensis = $makensis
     $script:BuildState.Preset = $preset
+    $script:BuildState.Bootstrapping = $false
+    $script:BuildTimer.Start()
+    try {
+        Start-NextBuildStep
+    } catch {
+        Complete-Build "Failed" ("ERROR: " + $_.Exception.Message)
+    }
+}.GetNewClosure())
+
+$bootstrapButton.add_Click({
+    if ($script:BuildState.Runner) { return }
+    $bootstrapScript = Join-Path $script:BuildRoot "tools\bootstrap.py"
+    if (-not (Test-Path -LiteralPath $bootstrapScript -PathType Leaf)) {
+        [System.Windows.Forms.MessageBox]::Show(
+            "tools\bootstrap.py was not found in this repository.",
+            "Bootstrapper missing", [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
+    $python = Find-PythonCommand
+    if (-not $python) {
+        [System.Windows.Forms.MessageBox]::Show(
+            "Python 3 was not found. Install Python 3 and add it to PATH, then try again.",
+            "Python missing", [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Error) | Out-Null
+        return
+    }
+    $arguments = @()
+    $arguments += $python.Arguments
+    $arguments += $bootstrapScript
+    $arguments += "--jdk"
+    $arguments += "--angle"
+    $script:BuildLogBox.Clear()
+    $script:BuildStatusLabel.Text = "Bootstrapping..."
+    $script:BuildStartButton.Enabled = $false
+    $script:BuildBootstrapButton.Enabled = $false
+    $script:BuildCancelButton.Enabled = $true
+    $script:BuildActionBox.Enabled = $false
+    $script:BuildConfigBox.Enabled = $false
+    $script:BuildState.Steps = @(
+        [pscustomobject]@{
+            Label = "Run bootstrapper"
+            Executable = $python.Executable
+            Arguments = $arguments
+        }
+    )
+    $script:BuildState.Index = 0
+    $script:BuildState.CancelRequested = $false
+    $script:BuildState.Package = $false
+    $script:BuildState.Zip = $false
+    $script:BuildState.Installer = $false
+    $script:BuildState.Makensis = $null
+    $script:BuildState.Preset = ""
+    $script:BuildState.Bootstrapping = $true
     $script:BuildTimer.Start()
     try {
         Start-NextBuildStep
@@ -426,5 +555,15 @@ $form.add_FormClosing({
         $script:BuildStatusLabel.Text = "Cancelling after current command..."
     }
 }.GetNewClosure())
+
+Update-BootstrapButton
+$initialMissing = @(Get-MissingBuildTools)
+if ($initialMissing.Count -gt 0) {
+    $statusLabel.Text = "Build tools missing"
+    Write-BuildLog "Build tools are missing. Click Run bootstrapper to install them:"
+    foreach ($item in $initialMissing) {
+        Write-BuildLog ("  " + $item)
+    }
+}
 
 [void]$form.ShowDialog()
