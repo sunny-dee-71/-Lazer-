@@ -234,19 +234,22 @@ TEST_CASE("vault requires numeric identity and retains offline v1") {
   }) == meta::Migration::migrated);
 }
 TEST_CASE(
-    "vault serializes account edits and enforces four signed-in accounts") {
+    "vault serializes account edits and allows more than four signed-in accounts") {
   Directory d;
   meta::AccountVault vault(d.root);
   std::vector<std::jthread> workers;
-  for (int i = 0; i < 4; ++i)
+  for (int i = 0; i < 6; ++i)
     workers.emplace_back(
         [&, i] { vault.upsert(fixture(std::to_string(777777 + i))); });
   workers.clear();
   auto idx = vault.index();
-  REQUIRE(idx.accounts.size() == 4);
-  CHECK_THROWS(vault.upsert(fixture("999999")));
-  vault.sign_out(idx.accounts.front().key);
+  REQUIRE(idx.accounts.size() == 6);
   CHECK_NOTHROW(vault.upsert(fixture("999999")));
+  REQUIRE(vault.index().accounts.size() == 7);
+  idx = vault.index();
+  vault.sign_out(idx.accounts.front().key);
+  CHECK_NOTHROW(vault.upsert(fixture("999998")));
+  CHECK(vault.index().accounts.size() == 8);
   CHECK_THROWS(vault.set_active("../escape"));
   CHECK_THROWS(vault.set_app_sharing(true));
 }

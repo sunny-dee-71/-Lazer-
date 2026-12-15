@@ -96,8 +96,6 @@ void AccountVault::reconcile_locked(AccountIndex &index) const {
             return a.account_id == s->account_id;
           }))
         continue;
-      if (std::ranges::count(index.accounts, true, &Account::signed_in) >= 4)
-        continue;
       index.accounts.push_back(
           {key, s->account_id, s->saved_at, s->saved_at, true, false});
       if (index.primary.empty())
@@ -179,10 +177,6 @@ std::string AccountVault::upsert_locked(AccountIndex &idx,
     throw std::runtime_error("Sign-in did not return a stable Meta account.");
   auto it =
       std::ranges::find(idx.accounts, session.account_id, &Account::account_id);
-  if ((it == idx.accounts.end() || !it->signed_in) &&
-      std::ranges::count(idx.accounts, true, &Account::signed_in) >= 4)
-    throw std::runtime_error(
-        "Sign out an account before adding another (maximum four).");
   auto key = it == idx.accounts.end() ? random_account_key() : it->key;
   while (it == idx.accounts.end() &&
          (idx.find(key) || fs::exists(data_ / "accounts" / key)))

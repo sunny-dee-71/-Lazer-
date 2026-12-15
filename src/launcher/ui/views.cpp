@@ -4521,9 +4521,7 @@ void App::draw_account() {
     }
     // Add account row.
     {
-      size_t signed_in = std::ranges::count(accounts_, true, &AccountView::signed_in);
-      bool room = signed_in < 4;
-      bool enabled = room && !signing_in_ && !options_.offline;
+      bool enabled = !signing_in_ && !options_.offline;
       ImVec2 p = ImGui::GetCursorScreenPos();
       float row_w = ImGui::GetContentRegionAvail().x, row_h = s(68);
       ImGui::BeginDisabled(!enabled);
@@ -4544,8 +4542,6 @@ void App::draw_account() {
       std::string label = signing_in_ ? tr("Waiting for Meta\xE2\x80\xA6") : tr("Add account");
       draw_text(dl, sf, kBody, {std::round(p.x + r * 2 + s(22)), text_y(sf, kBody, p.y, row_h)},
                 enabled ? color::text : color::text3, label);
-      if (!room && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        tooltip(tr("Up to four accounts can be signed in. Sign one out to add another."));
       if (clicked) action([&] { add_account(); });
     }
   }

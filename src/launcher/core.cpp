@@ -912,10 +912,6 @@ library::LaunchChoice Core::launch_choice(std::string_view app_id,
   return library::launch_choice(account_index_, game_owners(app_id), account);
 }
 void Core::add_account() {
-  if (std::ranges::count(account_index_.accounts, true,
-                         &meta::Account::signed_in) >= 4)
-    throw std::runtime_error(
-        i18n::tr("Sign out an account before adding another (maximum four)."));
   sign_in();
 }
 void Core::switch_account(std::string_view key) {
