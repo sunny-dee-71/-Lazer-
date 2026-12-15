@@ -219,6 +219,7 @@ Manifest parse_manifest(std::span<const std::uint8_t> xml) {
       // name, and an activity naming its native library is a NativeActivity
       // (CryEngine's EngineActivity in The Climb 2: LAUNCHER only).
       if (app_meta && entry_name == "com.samsung.android.vr.application.mode" && entry_value == "vr_only") m.vr_only = true;
+      if (app_meta && entry_name == "com.oculus.supportedDevices") m.supported_devices = entry_value;
       if (activity_meta && entry_name == "android.app.lib_name") activity_immersive = true;
       if (filter_entry && tag == "category" &&
           (entry_name == "com.oculus.intent.category.VR" || entry_name == "org.khronos.openxr.intent.category.IMMERSIVE_HMD"))

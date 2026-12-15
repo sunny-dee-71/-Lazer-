@@ -26,4 +26,6 @@ std::string sha256(std::span<const std::uint8_t> bytes);
 std::string sha256(std::istream& input);
 // MD5 is used only for the legacy vrSrc archive identifier, not integrity checks.
 std::string md5(std::string_view input);
+// HMAC-SHA256 as lowercase hex (64 characters).
+std::string hmac_sha256(std::span<const std::uint8_t> key, std::span<const std::uint8_t> message);
 } // namespace venture::digest

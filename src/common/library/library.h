@@ -5,6 +5,7 @@
 #include "common/meta/accounts.h"
 #include "common/library/display.h"
 #include <map>
+#include <optional>
 #include <set>
 namespace venture::library {
 struct Install {
@@ -223,6 +224,24 @@ struct Settings {
   Emulated emulated;
   std::map<std::string, Emulated> game_emulated;
   Emulated emulated_for(std::string_view app_id) const;
+  // Device identity overrides (Settings > Spoof, and each game's Settings tab):
+  // a custom fingerprint, whether to pick a new one at each launch, a custom
+  // Android device ID, a Wi-Fi MAC address, and guest system properties such as
+  // ro.product.model. Empty values follow the emulated headset, the selected
+  // APK and the account's SSAID key.
+  struct Identity {
+    std::string fingerprint;
+    // Engaged only when this entry overrides the global "every start" choice;
+    // a game without one follows the global setting.
+    std::optional<bool> change_fingerprint;
+    std::string device_id;
+    std::string wifi_mac;
+    std::map<std::string, std::string> props;
+    bool operator==(const Identity &) const = default;
+  };
+  Identity identity;
+  std::map<std::string, Identity> game_identity;
+  Identity identity_for(std::string_view app_id) const;
   // The headset Venture tells the Meta store it is (meta::kStoreHeadsets);
   // empty is Quest 3. Loading settings applies it (meta::set_store_headset).
   std::string store_headset;
@@ -251,6 +270,32 @@ struct Settings {
   void save(const fs::path &data) const;
 };
 bool valid_vr_source_base_uri(std::string_view uri);
+// The Android device name (e.g. "eureka") an emulated headset or a game's
+// com.oculus.supportedDevices picks; "monterey" when neither is known.
+std::string device_name_for(std::string_view headset, std::string_view supported_devices);
+// The default fingerprint for a device name, and a new random fingerprint with
+// a fresh build id and incremental number.
+std::string default_fingerprint(std::string_view device_name);
+std::string randomized_fingerprint(std::string_view fingerprint);
+// A random 16-hex-digit Settings.Secure.ANDROID_ID value.
+std::string random_device_id();
+// The guest system properties the Spoof section can override. A key is a
+// property name (for example ro.product.model); values are printable ASCII up
+// to Android's property length limit, or digits for ro.build.date.utc.
+bool valid_identity_prop_key(std::string_view key);
+bool valid_identity_prop_value(std::string_view key, std::string_view value);
+// The value a property reports when no override is set, for the emulated
+// Android device name (e.g. "eureka").
+std::string default_identity_prop(std::string_view key, std::string_view device);
+// A new realistic value for a spoofable property.
+std::string random_identity_prop(std::string_view key, std::string_view device);
+// A random locally administered unicast Wi-Fi MAC address (lowercase, colons).
+std::string random_wifi_mac();
+bool valid_wifi_mac(std::string_view value);
+// The Android device ID a game sees for an account: HMAC-SHA256 of its APK
+// signer certificates under the account's settings_ssaid.key, as the runtime's
+// Ssaid computes it. Empty when the account has no key yet.
+std::optional<std::string> android_device_id(const fs::path &user_dir, const fs::path &apk);
 // The Meta VR OS SDK version games are told the headset runs (VENTURE_METAVR_OS_SDK):
 // games that check it refuse an older OS. The newest <version> in Maven's listing of
 // Meta's VR OS Java SDK (0 when none parses); the newest seen, cached in the data
@@ -260,7 +305,9 @@ int cached_metavr_os_sdk(const fs::path &data);
 void cache_metavr_os_sdk(const fs::path &data, int version);
 // The environment a launch of `app_id` takes from the settings, the game's own
 // choices over the global ones: VENTURE_LOG_LEVEL, passthrough, controls,
-// locale, kept Vulkan layers, texture compression, translated code and display.
+// locale, kept Vulkan layers, texture compression, translated code, display,
+// and the device identity overrides (fingerprint, Android ID, Wi-Fi MAC and
+// guest system properties).
 // The launcher passes it to the runtime and the debug report lists it, so the
 // report shows what the launch used. `automation` (smoke runs) opens no mirror.
 std::vector<std::pair<std::string, std::string>> launch_environment(const Settings &s, std::string_view app_id,

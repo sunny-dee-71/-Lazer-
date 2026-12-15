@@ -2172,6 +2172,30 @@ void Core::launch_game(std::string_view id, std::string_view requested,
               {"asset.", download::asset_launcher_handler(
                              *downloads_, data_, root,
                              install.directory, key)}};
+          // A game set to change its fingerprint on every start gets a new one
+          // before launch; with no per-game entry, the global default changes.
+          if (settings_.identity_for(app_id).change_fingerprint.value_or(false)) {
+            std::string supported;
+            if (const auto apk = std::ranges::find(install.plan.files, std::string("apk"), &meta::File::kind);
+                apk != install.plan.files.end()) {
+              try {
+                supported = android::read_apk(install.directory / paths::from_utf8(apk->name)).supported_devices;
+              } catch (const std::exception &) {
+              }
+            }
+            const auto identity = settings_.identity_for(app_id);
+            const auto base = identity.fingerprint.empty()
+                ? library::default_fingerprint(library::device_name_for(
+                      settings_.emulated_for(app_id).headset, supported))
+                : identity.fingerprint;
+            const auto next = library::randomized_fingerprint(base);
+            if (auto it = settings_.game_identity.find(std::string(app_id)); it != settings_.game_identity.end())
+              it->second.fingerprint = next;
+            else
+              settings_.identity.fingerprint = next;
+            settings_.save(data_);
+            log::info("launcher", "Fingerprint for {} changed to {}", app_id, next);
+          }
           // The settings this game launches with (debug reports list them too),
           // and where the runtime reports the controller it sees for the Controls
           // page. Smoke and automation runs open no mirror window.

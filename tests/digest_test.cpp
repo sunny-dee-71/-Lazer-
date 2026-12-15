@@ -37,6 +37,16 @@ TEST_CASE("SHA-256 binary vectors and streaming") {
   failed.setstate(std::ios::badbit);
   CHECK_THROWS_AS(digest::sha256(failed), std::runtime_error);
 }
+TEST_CASE("HMAC-SHA256 matches RFC 4231") {
+  const std::string key = "Jefe", message = "what do ya want for nothing?";
+  const auto bytes = [](const std::string& value) {
+    return std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+  };
+  CHECK(digest::hmac_sha256(bytes(key), bytes(message)) ==
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+  CHECK(digest::hmac_sha256({}, bytes(message)) ==
+        "76d9e7194e7dbc3aa00bbe8ffb9f6fcb5a932170f971f948bb2ab61607d2b9d6");
+}
 TEST_CASE("the portable SHA-256 (Android) matches the system provider") {
   // Every length across the one- and two-block padding edges, fed whole and in
   // uneven pieces, plus a multi-megabyte input.

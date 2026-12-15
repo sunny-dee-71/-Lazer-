@@ -1,4 +1,5 @@
 #include "common/environment.h"
+#include "common/library/library.h"
 #include "core/thread_lifetime.h"
 #include "common/paths.h"
 #include <algorithm>
@@ -178,11 +179,49 @@ bool start_jvm(const JvmOptions& options, std::string* error) {
     }
     for (auto& option : platform::jvm_host_options()) values.push_back(std::move(option));
     values.insert(values.end(), options.extra_options.begin(), options.extra_options.end());
-    const auto& device = *process_config().device_identity;
-    values.push_back("-Dventure.device.model=" + std::string(device.model));
-    values.push_back("-Dventure.device.name=" + std::string(device.device));
-    values.push_back("-Dventure.guest.abi=" + process_config().abi);
+    const auto& config = process_config();
+    const auto& device = *config.device_identity;
+    const auto prop = [&](std::string_view key, std::string_view fallback) -> std::string {
+      if (const auto it = config.properties.find(std::string(key)); it != config.properties.end())
+        return it->second;
+      return std::string(fallback);
+    };
+    values.push_back("-Dventure.device.manufacturer=" + prop("ro.product.manufacturer", "Oculus"));
+    values.push_back("-Dventure.device.brand=" + prop("ro.product.brand", "oculus"));
+    values.push_back("-Dventure.device.model=" + prop("ro.product.model", device.model));
+    values.push_back("-Dventure.device.name=" + prop("ro.product.device", device.device));
+    values.push_back("-Dventure.device.product=" + prop("ro.product.name", device.device));
+    values.push_back("-Dventure.device.board=" + prop("ro.product.board", device.device));
+    values.push_back("-Dventure.device.hardware=" + prop("ro.hardware", device.device));
+    values.push_back("-Dventure.device.id=" + prop("ro.build.id", "Venture"));
+    values.push_back("-Dventure.device.display=" + prop("ro.build.display.id", "Venture"));
+    values.push_back("-Dventure.device.host=" + prop("ro.build.host", "venture"));
+    values.push_back("-Dventure.device.user=" + prop("ro.build.user", "unknown"));
+    values.push_back("-Dventure.device.type=" + prop("ro.build.type", "user"));
+    values.push_back("-Dventure.device.tags=" + prop("ro.build.tags", "release-keys"));
+    values.push_back("-Dventure.device.serial=" + prop("ro.serialno", "unknown"));
+    values.push_back("-Dventure.device.incremental=" + prop("ro.build.version.incremental", "1"));
+    values.push_back("-Dventure.device.release=" + prop("ro.build.version.release", "12"));
+    values.push_back("-Dventure.device.codename=" + prop("ro.build.version.codename", "REL"));
+    {
+      std::string time = "1646092800000";
+      if (const auto it = config.properties.find("ro.build.date.utc"); it != config.properties.end()) {
+        try {
+          time = std::to_string(std::stoll(it->second) * 1000);
+        } catch (const std::exception&) {
+        }
+      }
+      values.push_back("-Dventure.device.time=" + time);
+    }
+    values.push_back("-Dventure.guest.abi=" + config.abi);
     values.push_back("-Dventure.device.memory=" + std::to_string(guest_usable_memory()));
+    if (const char* fingerprint = venture::environment::getenv("VENTURE_FINGERPRINT"); fingerprint && *fingerprint)
+      values.push_back("-Dventure.device.fingerprint=" + std::string(fingerprint));
+    else
+      values.push_back("-Dventure.device.fingerprint=" + venture::library::default_fingerprint(device.device));
+    if (const char* mac = venture::environment::getenv("VENTURE_WIFI_MAC");
+        mac && venture::library::valid_wifi_mac(mac))
+      values.push_back("-Dventure.device.wifiMac=" + std::string(mac));
     std::vector<JavaVMOption> native;
     for (auto& value : values) native.push_back({value.data(), nullptr});
     JavaVMInitArgs args{JNI_VERSION_1_8, static_cast<jint>(native.size()), native.data(), JNI_FALSE};

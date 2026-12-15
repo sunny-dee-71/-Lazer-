@@ -14,6 +14,146 @@ struct Profile {
   ~Profile() { std::error_code error; fs::remove_all(root, error); }
 };
 }
+namespace {
+std::string le32(std::uint32_t value) {
+  std::string out(4, '\0');
+  for (int i = 0; i < 4; ++i) out[i] = char(value >> (8 * i) & 0xff);
+  return out;
+}
+std::string le64(std::uint64_t value) {
+  std::string out(8, '\0');
+  for (int i = 0; i < 8; ++i) out[i] = char(value >> (8 * i) & 0xff);
+  return out;
+}
+std::string sized(const std::string& bytes) { return le32(std::uint32_t(bytes.size())) + bytes; }
+// A minimal file whose end is enough for the v2 signing-block reader: the block
+// holds one signer with one certificate and no digests, then an empty EOCD.
+std::string apk_with_v2_certificate(const std::string& cert) {
+  const auto signed_data = sized({}) + sized(sized(cert));
+  const auto signer = sized(signed_data);
+  const auto signers = sized(signer);
+  const auto pair = le64(4 + sized(signers).size()) + le32(0x7109871a) + sized(signers);
+  const auto size = pair.size() + 24;
+  const auto block = le64(size) + pair + le64(size) + "APK Sig Block 42";
+  std::string file = "prefix";
+  file += block;
+  std::string eocd(22, '\0');
+  const auto cd = std::uint32_t(file.size());
+  for (int i = 0; i < 4; ++i) eocd[16 + i] = char(cd >> (8 * i) & 0xff);
+  eocd[0] = 'P'; eocd[1] = 'K'; eocd[2] = 5; eocd[3] = 6;
+  return file + eocd;
+}
+} // namespace
+TEST_CASE("Device identity settings round trip, resolve per game, and launch environment") {
+  Profile profile;
+  auto settings = library::Settings::defaults(profile.root);
+  settings.identity.fingerprint = "oculus/eureka/eureka:12/GLOBAL/123:user/release-keys";
+  settings.identity.change_fingerprint = true;
+  settings.game_identity["com.example.game"] = library::Settings::Identity{
+      "oculus/monterey/monterey:12/GAME/456:user/release-keys", false, "0123456789abcdef",
+      "02:11:22:33:44:55",
+      {{"ro.product.model", "Quest 2"}, {"ro.product.device", "hollywood"}, {"ro.build.id", "GAMEID"}}};
+  settings.save(profile.root);
+  const auto loaded = library::Settings::load(profile.root);
+  CHECK(loaded.identity == settings.identity);
+  CHECK(loaded.game_identity.at("com.example.game") == settings.game_identity.at("com.example.game"));
+  CHECK(loaded.identity_for("com.example.game").fingerprint == "oculus/monterey/monterey:12/GAME/456:user/release-keys");
+  CHECK_FALSE(loaded.identity_for("com.example.game").change_fingerprint.value_or(false));
+  CHECK(loaded.identity_for("another.game").fingerprint == "oculus/eureka/eureka:12/GLOBAL/123:user/release-keys");
+  CHECK(loaded.identity_for("another.game").change_fingerprint.value_or(false));
+  CHECK(loaded.identity_for("another.game").device_id.empty());
+  const auto game_env = library::launch_environment(loaded, "com.example.game");
+  const auto global_env = library::launch_environment(loaded, "another.game");
+  auto value = [](const std::vector<std::pair<std::string, std::string>>& env, std::string_view name) {
+    for (const auto& [key, item] : env) if (key == name) return item;
+    return std::string("<missing>");
+  };
+  CHECK(value(game_env, "VENTURE_FINGERPRINT") == "oculus/monterey/monterey:12/GAME/456:user/release-keys");
+  CHECK(value(game_env, "VENTURE_ANDROID_ID") == "0123456789abcdef");
+  CHECK(value(game_env, "VENTURE_WIFI_MAC") == "02:11:22:33:44:55");
+  CHECK(Json::parse(value(game_env, "VENTURE_SPOOF_PROPS")).at("ro.product.model") == "Quest 2");
+  CHECK(value(global_env, "VENTURE_FINGERPRINT") == "oculus/eureka/eureka:12/GLOBAL/123:user/release-keys");
+  CHECK(value(global_env, "VENTURE_ANDROID_ID").empty());
+  CHECK(value(global_env, "VENTURE_SPOOF_PROPS") == "{}");
+  // Invalid saved identities are ignored.
+  paths::atomic_write(profile.root / "settings.json",
+      Json{{"identity", {{"fingerprint", "bad\nvalue"}, {"deviceId", "not-a-device-id"},
+                         {"wifiMac", "bad"}, {"props", {{"ro.product.model", "bad\nvalue"}, {"ro.build.version.sdk", "99"}}},
+                         {"changeFingerprintOnStart", true}}},
+           {"gameIdentity", {{"com.example.game", {{"deviceId", "0123456789ABCDEF"}}}}}}.dump());
+  const auto invalid = library::Settings::load(profile.root);
+  CHECK(invalid.identity.fingerprint.empty());
+  CHECK(invalid.identity.device_id.empty());
+  CHECK(invalid.identity.wifi_mac.empty());
+  CHECK(invalid.identity.props.empty());
+  CHECK(invalid.identity.change_fingerprint.value_or(false));
+  CHECK(invalid.game_identity.at("com.example.game").device_id.empty());
+}
+TEST_CASE("Spoof properties have defaults, validation and new generated values") {
+  CHECK(library::default_identity_prop("ro.product.model", "eureka") == "Quest 3");
+  CHECK(library::default_identity_prop("ro.product.model", "hollywood") == "Quest 2");
+  CHECK(library::default_identity_prop("ro.product.device", "eureka") == "eureka");
+  CHECK(library::default_identity_prop("ro.build.id", "eureka") == "Venture");
+  CHECK(library::default_identity_prop("ro.build.date.utc", "eureka") == "1646092800");
+  CHECK(library::valid_identity_prop_key("ro.product.model"));
+  CHECK(library::valid_identity_prop_key("ro.build.date.utc"));
+  CHECK_FALSE(library::valid_identity_prop_key("ro.build.version.sdk"));
+  CHECK(library::valid_identity_prop_value("ro.product.model", "Quest 3"));
+  CHECK_FALSE(library::valid_identity_prop_value("ro.product.model", "bad\nvalue"));
+  CHECK(library::valid_identity_prop_value("ro.build.date.utc", "1700000000"));
+  CHECK_FALSE(library::valid_identity_prop_value("ro.build.date.utc", "1700x"));
+  const auto mac = library::random_wifi_mac();
+  CHECK(library::valid_wifi_mac(mac));
+  CHECK(mac != "02:00:00:00:00:00");
+  CHECK((mac[1] != '1' && mac[1] != '3' && mac[1] != '5' && mac[1] != '7' && mac[1] != '9' && mac[1] != 'b' &&
+         mac[1] != 'd' && mac[1] != 'f'));
+  CHECK_FALSE(library::valid_wifi_mac("02:00:00:00:00"));
+  for (const auto* key : {"ro.product.brand", "ro.product.manufacturer", "ro.product.model",
+                          "ro.product.device", "ro.product.name", "ro.product.board", "ro.hardware",
+                          "ro.build.id", "ro.build.display.id", "ro.build.host", "ro.build.user",
+                          "ro.build.type", "ro.build.tags", "ro.build.version.incremental",
+                          "ro.build.date.utc", "ro.serialno"}) {
+    const auto value = library::random_identity_prop(key, "eureka");
+    CHECK(library::valid_identity_prop_value(key, value));
+  }
+}
+TEST_CASE("Fingerprints follow the emulated headset and randomize their build") {
+  CHECK(library::device_name_for("quest3", {}) == "eureka");
+  CHECK(library::device_name_for("quest2", {}) == "hollywood");
+  CHECK(library::device_name_for("", "quest|quest2|eureka") == "eureka");
+  CHECK(library::device_name_for("", "quest|quest2") == "hollywood");
+  CHECK(library::device_name_for("", {}) == "monterey");
+  const auto base = library::default_fingerprint("eureka");
+  CHECK(base == "oculus/eureka/eureka:12/Venture/0:user/release-keys");
+  const auto first = library::randomized_fingerprint(base);
+  CHECK(first.starts_with("oculus/eureka/eureka:12/SQ3A."));
+  CHECK(first.ends_with(":user/release-keys"));
+  CHECK(first != base);
+  const auto second = library::randomized_fingerprint(first);
+  CHECK(second.starts_with("oculus/eureka/eureka:12/SQ3A."));
+  CHECK(second != first);
+  CHECK(second.find("Venture") == std::string::npos);
+}
+TEST_CASE("Android device ID follows the APK signing certificate and SSAID key") {
+  Profile profile;
+  const auto user_dir = profile.root / "users" / "test";
+  fs::create_directories(user_dir);
+  paths::atomic_write(user_dir / "settings_ssaid.key",
+      "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n");
+  const auto apk = profile.root / "game.apk";
+  paths::atomic_write(apk, apk_with_v2_certificate("test-certificate"));
+  const auto id = library::android_device_id(user_dir, apk);
+  REQUIRE(id);
+  CHECK(*id == "6f64b8dd9519ab7e");
+  // A new key gives a new ID; no key yet is reported as unknown.
+  paths::atomic_write(user_dir / "settings_ssaid.key",
+      "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100\n");
+  const auto changed = library::android_device_id(user_dir, apk);
+  REQUIRE(changed);
+  CHECK(*changed != *id);
+  fs::remove(user_dir / "settings_ssaid.key");
+  CHECK_FALSE(library::android_device_id(user_dir, apk));
+}
 TEST_CASE("Mixed reality is on unless the saved settings turn it off") {
   Profile profile;
   CHECK(library::Settings::load(profile.root).passthrough);

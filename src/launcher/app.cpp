@@ -255,7 +255,9 @@ App::App(Options options) : Core(std::move(options)) {
   // display-rates, display-mirror, display-mirror-eye, display-pc-audio and display-overlay (open lists),
   // display-scale and display-custom (their extra rows); game-settings-override
   // shows a game's own choices, game-settings-override-end down to its Runtime card.
-  if (options_.smoke_view.starts_with("display") || options_.smoke_view.starts_with("settings-device")) page_ = 2;
+  if (options_.smoke_view.starts_with("display") || options_.smoke_view.starts_with("settings-device") ||
+      options_.smoke_view.starts_with("settings-spoof"))
+    page_ = 2;
   // In memory only: smoke views never save settings.
   if (options_.smoke_view == "display-scale") {
     settings_.display.resolution = "percent";

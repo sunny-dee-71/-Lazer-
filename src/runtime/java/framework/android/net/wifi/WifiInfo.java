@@ -13,9 +13,13 @@ public class WifiInfo {
   static final int ASSOCIATED_RSSI = -50;
   private final boolean associated;
   WifiInfo(boolean associated) { this.associated = associated; }
+  private static String mac() {
+    String override = System.getProperty("venture.device.wifiMac");
+    return override != null && override.matches("[0-9a-f]{2}(:[0-9a-f]{2}){5}") ? override : DEFAULT_MAC_ADDRESS;
+  }
   public String getSSID() { return UNKNOWN_SSID; }
-  public String getBSSID() { return associated ? DEFAULT_MAC_ADDRESS : null; }
-  public String getMacAddress() { return DEFAULT_MAC_ADDRESS; }
+  public String getBSSID() { return associated ? mac() : null; }
+  public String getMacAddress() { return mac(); }
   public int getNetworkId() { return -1; }
   public boolean getHiddenSSID() { return false; }
   public int getRssi() { return associated ? ASSOCIATED_RSSI : INVALID_RSSI; }

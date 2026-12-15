@@ -7,6 +7,7 @@
 #include "launcher/ui/text_scripts.h"
 #include "launcher/ui/vr_source_view.h"
 #include "launcher/window_style.h"
+#include "common/android/manifest.h"
 #include "common/controls.h"
 #include "common/controls_file.h"
 #include "common/environment.h"
@@ -3251,6 +3252,17 @@ void App::draw_settings() {
   end_card();
   gap(20);
 
+  // i18n: Settings card heading: every guest property and ID that games can read, and their spoof controls.
+  heading(tr("Spoof"));
+  // --smoke-view settings-spoof* scrolls the card into view for screenshots.
+  if (options_.smoke_view.starts_with("settings-spoof")) ImGui::SetScrollHereY(0.0f);
+  begin_card("spoof", w, {22, 2});
+  draw_spoof_rows(nullptr);
+  ImGui::Dummy({0, 0});  // the last row keeps its bottom padding
+  end_card();
+  if (options_.smoke_view == "settings-spoof-end") ImGui::SetScrollHereY(1.0f);
+  gap(20);
+
   // The Runtime card's rows all depend on games running in Venture's runtime;
   // where games are the device's own apps the card is left out, and only the
   // Updates card below remains.
@@ -3604,6 +3616,7 @@ void App::draw_settings() {
   gap(30);
   // --smoke-view settings-end (-narrow) shows the bottom for screenshots.
   if (options_.smoke_view.starts_with("settings-end")) ImGui::SetScrollHereY(1.0f);
+  draw_identity_edit_dialog();
 }
 
 // Settings > Appearance > Language: Automatic (the system's language), English
@@ -4148,13 +4161,25 @@ void App::draw_game_settings(const meta::Game& g, float width) {
   end_card();
   if (shows(Feature::vr_runtime)) {
     gap(20);
+    // --smoke-view game-settings-device scrolls the card into view for screenshots.
+    if (options_.smoke_view.starts_with("game-settings-device")) ImGui::SetScrollHereY(0.0f);
     heading(tr("Emulated headset"));
     begin_card("game-device", width, {22, 2});
     draw_device_rows(&g, gear_vr_game(g));
     ImGui::Dummy({0, 0});
     end_card();
+    gap(20);
+    // i18n: Settings card heading: every guest property and ID that games can read, and their spoof controls.
+    if (options_.smoke_view.starts_with("game-settings-spoof")) ImGui::SetScrollHereY(0.0f);
+    heading(tr("Spoof"));
+    begin_card("game-spoof", width, {22, 2});
+    draw_spoof_rows(&g);
+    ImGui::Dummy({0, 0});
+    end_card();
+    if (options_.smoke_view == "game-settings-spoof-end") ImGui::SetScrollHereY(1.0f);
   }
   draw_game_advanced(g.id, width);
+  draw_identity_edit_dialog();
   if (options_.smoke_view == "game-settings-override-end") ImGui::SetScrollHereY(1.0f);
 }
 
@@ -7799,6 +7824,7 @@ void App::draw_controls_editor(ControlsEdit& e, const ControlsEdit* base, float 
 // controller. Settings also choose the headset the Meta store is told.
 void App::draw_device_rows(const meta::Game* game, bool gear) {
   using Emulated = library::Settings::Emulated;
+  using Identity = library::Settings::Identity;
   Emulated* own = nullptr;
   if (game) {
     const auto it = settings_.game_emulated.find(game->id);
@@ -7839,6 +7865,7 @@ void App::draw_device_rows(const meta::Game* game, bool gear) {
     // i18n: Settings, "Emulated headset" card row: the controllers games are told they have.
     if (!gear) device_row(tr("Controllers"), "emulated-controller", controls::kControllers, chosen.controller);
   }
+
   bool store_changed = false;
   if (!game) {
     std::vector<const char*> names;
@@ -7864,6 +7891,343 @@ void App::draw_device_rows(const meta::Game* game, bool gear) {
     if (store_changed) meta::set_store_headset(settings_.store_headset);
     action([&] { settings_.save(data_); });
   }
+}
+
+// Settings and a game's Settings tab: the guest Build fields, system
+// properties and IDs games can read, with manual edit and regenerate actions.
+void App::draw_spoof_rows(const meta::Game* game) {
+  using Identity = library::Settings::Identity;
+  Identity identity = game ? settings_.identity_for(game->id) : settings_.identity;
+  const library::Install* install = game ? installed(game->id) : nullptr;
+  fs::path apk;
+  if (install) {
+    const auto file = std::ranges::find(install->plan.files, std::string("apk"), &meta::File::kind);
+    if (file != install->plan.files.end()) apk = install->directory / paths::from_utf8(file->name);
+  }
+  std::string supported_devices;
+  std::optional<std::string> current_device_id;
+  std::string device_id_error;
+  if (game && install) {
+    const auto key = launch_choice(install->id(), play_key(install->id())).account_key;
+    const auto user_dir = data_ / "data/users" / paths::from_utf8(key.empty() ? "local" : key);
+    const auto time_of = [](const fs::path& file) {
+      std::error_code ec;
+      const auto time = fs::last_write_time(file, ec);
+      return ec ? fs::file_time_type::min() : time;
+    };
+    const auto apk_time = apk.empty() ? fs::file_time_type::min() : time_of(apk);
+    const auto key_time = time_of(user_dir / "settings_ssaid.key");
+    auto& cache = identity_files_[std::string(game->id)];
+    if (!cache.loaded || cache.apk != paths::utf8(apk) || cache.user_dir != paths::utf8(user_dir) ||
+        cache.apk_time != apk_time || cache.key_time != key_time) {
+      cache = {};
+      cache.loaded = true;
+      cache.apk = paths::utf8(apk);
+      cache.user_dir = paths::utf8(user_dir);
+      cache.apk_time = apk_time;
+      cache.key_time = key_time;
+      if (!apk.empty()) {
+        try {
+          cache.supported_devices = android::read_apk(apk).supported_devices;
+        } catch (const std::exception&) {
+        }
+        try {
+          cache.device_id = library::android_device_id(user_dir, apk);
+        } catch (const std::exception& e) {
+          cache.device_id_error = e.what();
+        }
+      }
+    }
+    supported_devices = cache.supported_devices;
+    current_device_id = cache.device_id;
+    device_id_error = cache.device_id_error;
+  }
+  const auto headset = game ? settings_.emulated_for(game->id).headset : settings_.emulated.headset;
+  const bool automatic_per_game = !game && headset.empty() && supported_devices.empty();
+  const auto device_name = library::device_name_for(headset, supported_devices);
+  const std::string default_device = automatic_per_game ? "eureka" : device_name;
+  std::string current_fingerprint = identity.fingerprint;
+  bool automatic_fingerprint = false;
+  if (current_fingerprint.empty()) {
+    if (game || !headset.empty()) {
+      current_fingerprint = library::default_fingerprint(device_name);
+    } else {
+      current_fingerprint = library::default_fingerprint("eureka");
+      automatic_fingerprint = true;
+    }
+  }
+  const auto apply_identity = [&](auto&& edit) {
+    if (!game) {
+      edit(settings_.identity);
+    } else {
+      auto it = settings_.game_identity.find(game->id);
+      if (it == settings_.game_identity.end())
+        it = settings_.game_identity.emplace(game->id, Identity{}).first;
+      edit(it->second);
+      if (it->second == Identity{}) settings_.game_identity.erase(it);
+    }
+    if (options_.smoke_view.empty()) action([this] { settings_.save(data_); });
+  };
+  bool first = true;
+  auto value_row = [&](const char* id, std::string_view title, const std::string& value, bool editable,
+                       bool& edit_clicked, bool& change_clicked) {
+    if (!first) divider();
+    first = false;
+    edit_clicked = change_clicked = false;
+    ImGui::PushID(id);
+    const float edit_w = s(72);
+    const float change_w = std::max(s(112), button_width(i18n::tr("Regenerate")));
+    const float control_w = editable ? edit_w + s(8) + change_w : s(88);
+    setting_row(title, "", control_w, s(38), [&] {
+      if (!editable) {
+        text(fonts().regular, kSmall, color::text3, i18n::tr("Fixed"), false);
+        return;
+      }
+      edit_clicked = button((std::string(i18n::tr("Edit")) + "##edit").c_str(), 0, Tone::secondary,
+                            {edit_w, s(38)});
+      ImGui::SameLine(0, s(8));
+      change_clicked = button((std::string(i18n::tr("Regenerate")) + "##regen").c_str(), 0,
+                              Tone::secondary, {change_w, s(38)});
+    });
+    if (!value.empty()) {
+      ImGui::SetCursorPosY(ImGui::GetCursorPosY() - s(8));
+      const auto shown = ellipsize(fonts().regular, kSmall, value, ImGui::GetContentRegionAvail().x);
+      text(fonts().regular, kSmall, color::text2, shown, false);
+      if (shown != value && ImGui::IsItemHovered()) tooltip(value);
+      ImGui::Dummy({0, s(4)});
+    }
+    ImGui::PopID();
+  };
+  auto begin_edit = [&](std::string key, std::string title, std::string value) {
+    identity_edit_request_ = true;
+    identity_edit_game_ = bool(game);
+    identity_edit_game_id_ = game ? game->id : std::string();
+    identity_edit_key_ = std::move(key);
+    identity_edit_title_ = std::move(title);
+    identity_edit_value_ = std::move(value);
+    identity_edit_error_.clear();
+  };
+
+  bool edit = false, change = false;
+  value_row("fingerprint", i18n::tr("Fingerprint"),
+            automatic_fingerprint ? i18n::tr("Automatic (per game)") : current_fingerprint, true, edit, change);
+  if (edit) begin_edit("fingerprint", i18n::tr("Fingerprint"), automatic_fingerprint ? std::string() : current_fingerprint);
+  if (change) {
+    const auto base = automatic_fingerprint ? library::default_fingerprint("eureka") : current_fingerprint;
+    apply_identity([&](Identity& entry) { entry.fingerprint = library::randomized_fingerprint(base); });
+  }
+
+  if (!first) divider();
+  first = false;
+  setting_row(i18n::tr("Change fingerprint every start"), "", s(44), s(24), [&] {
+    bool value = identity.change_fingerprint.value_or(false);
+    if (toggle("identity-change-fingerprint", &value))
+      apply_identity([&](Identity& entry) { entry.change_fingerprint = value; });
+  });
+
+  std::string device_id_text;
+  if (!identity.device_id.empty()) device_id_text = identity.device_id;
+  else if (!game) device_id_text = i18n::tr("Automatic (per game)");
+  else if (current_device_id) device_id_text = *current_device_id;
+  else if (!install) device_id_text = i18n::tr("Install the game to see its device ID");
+  else if (!device_id_error.empty()) device_id_text = i18n::tr("Unavailable");
+  else device_id_text = i18n::tr("Not created yet");
+  value_row("device-id", i18n::tr("Device ID"), device_id_text, true, edit, change);
+  if (edit) {
+    const auto prefill = !identity.device_id.empty() ? identity.device_id
+        : game && current_device_id ? *current_device_id : std::string();
+    begin_edit("device-id", i18n::tr("Device ID"), prefill);
+  }
+  if (change) apply_identity([&](Identity& entry) { entry.device_id = library::random_device_id(); });
+
+  const std::string mac_text = identity.wifi_mac.empty() ? "02:00:00:00:00:00" : identity.wifi_mac;
+  value_row("wifi-mac", i18n::tr("Wi-Fi MAC address"), mac_text, true, edit, change);
+  if (edit) begin_edit("wifi-mac", i18n::tr("Wi-Fi MAC address"), identity.wifi_mac.empty() ? std::string() : identity.wifi_mac);
+  if (change) apply_identity([&](Identity& entry) { entry.wifi_mac = library::random_wifi_mac(); });
+
+  struct PropRow {
+    const char* key;
+    const char* label;
+  };
+  static constexpr PropRow props[] = {
+      {"ro.product.manufacturer", mark("Manufacturer")},
+      {"ro.product.brand", mark("Brand")},
+      {"ro.product.model", mark("Model")},
+      {"ro.product.device", mark("Device")},
+      {"ro.product.name", mark("Product")},
+      {"ro.product.board", mark("Board")},
+      {"ro.hardware", mark("Hardware")},
+      {"ro.build.id", mark("Build ID")},
+      {"ro.build.display.id", mark("Display ID")},
+      {"ro.build.host", mark("Host")},
+      {"ro.build.user", mark("Build user")},
+      {"ro.build.type", mark("Build type")},
+      {"ro.build.tags", mark("Build tags")},
+      {"ro.build.version.incremental", mark("Incremental")},
+      {"ro.build.date.utc", mark("Build time (Unix seconds)")},
+      {"ro.serialno", mark("Serial")},
+  };
+  auto headset_prop = [](std::string_view key) {
+    return key == "ro.product.model" || key == "ro.product.device" || key == "ro.product.name" ||
+           key == "ro.product.board" || key == "ro.hardware";
+  };
+  for (const auto& p : props) {
+    const auto it = identity.props.find(p.key);
+    const bool overridden = it != identity.props.end() && !it->second.empty();
+    const std::string automatic_value = library::default_identity_prop(p.key, default_device);
+    const bool automatic = automatic_per_game && !overridden && headset_prop(p.key);
+    const std::string shown = automatic ? i18n::tr("Automatic (per game)") : (overridden ? it->second : automatic_value);
+    const auto title = i18n::translate(p.label);
+    value_row(p.key, title, shown, true, edit, change);
+    if (edit) begin_edit(p.key, title, automatic ? std::string() : (overridden ? it->second : automatic_value));
+    if (change) {
+      const auto next = library::random_identity_prop(p.key, default_device);
+      apply_identity([&](Identity& entry) { entry.props[p.key] = next; });
+    }
+  }
+
+  struct LockedRow {
+    const char* label;
+    std::string value;
+  };
+  const LockedRow locked[] = {
+      {mark("Android version"), "12"},
+      {mark("Android SDK"), "32"},
+      {mark("Codename"), "REL"},
+      {mark("CPU ABI"), i18n::translate(mark("Automatic (from APK)"))},
+      {mark("SoC and SKU"), "unknown"},
+      {mark("Debuggable"), "0"},
+      {mark("Secure"), "1"},
+  };
+  for (const auto& row : locked) {
+    value_row(row.label, i18n::translate(row.label), row.value, false, edit, change);
+  }
+
+  bool regenerate_all = false, reset_all = false;
+  if (!first) divider();
+  first = false;
+  const float all_w = std::max(s(140), button_width(i18n::tr("Regenerate all"))) + s(8) +
+                      std::max(s(96), button_width(i18n::tr("Reset all")));
+  setting_row(i18n::tr("All spoof values"), "", all_w, s(38), [&] {
+    const float rw = std::max(s(140), button_width(i18n::tr("Regenerate all")));
+    const float rsw = std::max(s(96), button_width(i18n::tr("Reset all")));
+    if (button((std::string(i18n::tr("Regenerate all")) + "##all").c_str(), 0, Tone::secondary,
+               {rw, s(38)}))
+      regenerate_all = true;
+    ImGui::SameLine(0, s(8));
+    if (button((std::string(i18n::tr("Reset all")) + "##all").c_str(), 0, Tone::secondary,
+               {rsw, s(38)}))
+      reset_all = true;
+  });
+  if (regenerate_all) {
+    const auto fp_base = automatic_fingerprint ? library::default_fingerprint("eureka") : current_fingerprint;
+    apply_identity([&](Identity& entry) {
+      entry.fingerprint = library::randomized_fingerprint(fp_base);
+      entry.device_id = library::random_device_id();
+      entry.wifi_mac = library::random_wifi_mac();
+      for (const auto& p : props) entry.props[p.key] = library::random_identity_prop(p.key, default_device);
+    });
+  }
+  if (reset_all) {
+    if (!game) settings_.identity = Identity{};
+    else settings_.game_identity.erase(game->id);
+    if (options_.smoke_view.empty()) action([this] { settings_.save(data_); });
+  }
+}
+
+void App::draw_identity_edit_dialog() {
+  using Identity = library::Settings::Identity;
+  constexpr const char* kDialog = "Edit spoof value";
+  if (identity_edit_request_) {
+    ImGui::OpenPopup(kDialog);
+    identity_edit_request_ = false;
+  }
+  if (!begin_dialog(kDialog, 520)) return;
+  // i18n: Title of the dialog that edits one spoofed device property; {0} is the property name.
+  dialog_text(i18n::trf("Edit {0}", identity_edit_title_),
+              // i18n: Hint in the spoof property edit dialog.
+              i18n::tr("Leave empty to use the automatic value."), dialog_icon::info());
+  const bool entered = text_field("##identity-value", i18n::tr("Value"), &identity_edit_value_, g_dialog_w,
+                                 ImGuiInputTextFlags_EnterReturnsTrue).entered;
+  if (!identity_edit_error_.empty()) {
+    dialog_space(10);
+    text(fonts().regular, kSmall, color::warning, identity_edit_error_, false);
+  }
+  // i18n: Button in the spoof property edit dialog: clears the player's override.
+  int clicked = dialog_footer({{i18n::tr("Cancel")}, {i18n::tr("Reset")}, {i18n::tr("Save"), Tone::primary}});
+  if (clicked < 0 && entered) clicked = 2;
+  if (clicked < 0 && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter) ||
+                      ImGui::IsKeyPressed(ImGuiKey_Escape)))
+    clicked = ImGui::IsKeyPressed(ImGuiKey_Escape) ? 0 : 2;
+  if (clicked >= 0) {
+    const auto key = identity_edit_key_;
+    auto apply = [&](auto&& edit) {
+      if (!identity_edit_game_) {
+        edit(settings_.identity);
+      } else {
+        auto it = settings_.game_identity.find(identity_edit_game_id_);
+        if (it == settings_.game_identity.end())
+          it = settings_.game_identity.emplace(identity_edit_game_id_, Identity{}).first;
+        edit(it->second);
+        if (it->second == Identity{}) settings_.game_identity.erase(it);
+      }
+      if (options_.smoke_view.empty()) action([this] { settings_.save(data_); });
+    };
+    auto clear_override = [&](Identity& entry) {
+      if (key == "fingerprint") entry.fingerprint.clear();
+      else if (key == "device-id") entry.device_id.clear();
+      else if (key == "wifi-mac") entry.wifi_mac.clear();
+      else entry.props.erase(key);
+    };
+    if (clicked == 0) {
+      ImGui::CloseCurrentPopup();
+    } else if (clicked == 1) {
+      apply(clear_override);
+      identity_edit_error_.clear();
+      ImGui::CloseCurrentPopup();
+    } else {
+      auto trim = [](std::string s) {
+        std::size_t a = 0, b = s.size();
+        while (a < b && s[a] == ' ') ++a;
+        while (b > a && s[b - 1] == ' ') --b;
+        return s.substr(a, b - a);
+      };
+      std::string value = trim(identity_edit_value_);
+      std::string error;
+      if (!value.empty()) {
+        if (key == "fingerprint") {
+          if (value.size() > 200 || !std::ranges::all_of(value, [](unsigned char c) { return c >= 0x20 && c < 0x7f; }))
+            error = i18n::tr("Use printable characters only (up to 200).");
+        } else if (key == "device-id") {
+          std::ranges::transform(value, value.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+          if (value.size() != 16 || !std::ranges::all_of(value, [](unsigned char c) { return std::isxdigit(c) != 0; }))
+            error = i18n::tr("Use 16 hex digits (0-9, a-f).");
+        } else if (key == "wifi-mac") {
+          std::ranges::transform(value, value.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+          if (!library::valid_wifi_mac(value))
+            error = i18n::tr("Use a MAC address like 02:00:00:00:00:00.");
+        } else if (!library::valid_identity_prop_value(key, value)) {
+          error = key == "ro.build.date.utc" ? i18n::tr("Use digits only.")
+                                              : i18n::tr("Use printable characters only (up to 91).");
+        }
+      }
+      if (!error.empty()) {
+        identity_edit_error_ = std::move(error);
+      } else {
+        identity_edit_value_ = value;
+        identity_edit_error_.clear();
+        apply([&](Identity& entry) {
+          if (value.empty()) clear_override(entry);
+          else if (key == "fingerprint") entry.fingerprint = value;
+          else if (key == "device-id") entry.device_id = value;
+          else if (key == "wifi-mac") entry.wifi_mac = value;
+          else entry.props[key] = value;
+        });
+        ImGui::CloseCurrentPopup();
+      }
+    }
+  }
+  end_dialog();
 }
 
 }  // namespace venture::launcher

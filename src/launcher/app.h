@@ -208,6 +208,26 @@ private:
   std::vector<openxr_layers::Runtime> xr_runtimes_;
   double xr_runtimes_checked_ = -10;
   void draw_device_rows(const meta::Game* game, bool gear);
+  // Settings and a game's Settings tab: every guest property and ID the Spoof
+  // section shows, with edit and regenerate actions.
+  void draw_spoof_rows(const meta::Game* game);
+  // The text edit dialog for one spoof value (fingerprint, device ID, MAC or
+  // a guest property).
+  void draw_identity_edit_dialog();
+  bool identity_edit_request_ = false, identity_edit_game_ = false;
+  std::string identity_edit_game_id_, identity_edit_key_, identity_edit_title_,
+      identity_edit_value_, identity_edit_error_;
+  // Files behind a game's device identity rows (its Settings tab), re-read when
+  // an APK or SSAID key changes.
+  struct IdentityFiles {
+    std::string apk, user_dir;
+    fs::file_time_type apk_time{}, key_time{};
+    std::string supported_devices;
+    std::optional<std::string> device_id;
+    std::string device_id_error;
+    bool loaded = false;
+  };
+  std::map<std::string, IdentityFiles> identity_files_;
   void draw_game_settings(const meta::Game& g, float width);
   void draw_game_changelog(const meta::Game& g, float width);
   bool smoke_played_ = false, smoke_auth_opened_ = false, smoke_reported_ = false;

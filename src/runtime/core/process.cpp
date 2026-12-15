@@ -242,6 +242,22 @@ void configure_game(const std::filesystem::path& install,
   config.expansion_files = std::move(obb_names);
   config.properties = {{"ro.build.version.sdk", std::to_string(config.sdk_level)}, {"ro.product.cpu.abi", config.abi},
       {"ro.product.cpu.abilist", config.abi}};
+  if (const char* fingerprint = environment::getenv("VENTURE_FINGERPRINT"); fingerprint && *fingerprint)
+    config.properties["ro.build.fingerprint"] = fingerprint;
+  if (const char* spoof = environment::getenv("VENTURE_SPOOF_PROPS"); spoof && *spoof) {
+    try {
+      const auto props = nlohmann::json::parse(spoof);
+      if (props.is_object())
+        for (const auto& [key, value] : props.items())
+          if (value.is_string()) {
+            const auto text = value.get<std::string>();
+            if (library::valid_identity_prop_key(key) && library::valid_identity_prop_value(key, text))
+              config.properties[key] = text;
+          }
+    } catch (const std::exception& e) {
+      log::warn("launch", "Could not read spoofed properties: {}", e.what());
+    }
+  }
 }
 std::vector<std::filesystem::path> extract_native_libraries() {
   auto& config = process_config();

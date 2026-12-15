@@ -66,6 +66,8 @@ public final class Settings {
     private static String androidId;
     private static synchronized String androidId() {
       if (androidId != null) return androidId;
+      String override = com.venture.runtime.HostEnvironment.getenv("VENTURE_ANDROID_ID");
+      if (override != null && override.matches("[0-9a-f]{16}")) return androidId = override;
       try {
         var env = com.venture.runtime.RuntimeEnvironment.get();
         java.io.File user = env.data.getParentFile();

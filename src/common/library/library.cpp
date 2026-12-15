@@ -1,12 +1,16 @@
 #include "common/library/library.h"
+#include "common/android/apk_signatures.h"
+#include "common/digest.h"
 #include "common/environment.h"
 #include "common/injected_modules.h"
 #include "common/log.h"
 #include "common/saves_migration.h"
 #include "common/file_ops.h"
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
 #include <cstdlib>
 #include <deque>
 #include <format>
@@ -863,6 +867,244 @@ Settings::Emulated Settings::emulated_for(std::string_view app_id) const {
   }
   return e;
 }
+Settings::Identity Settings::identity_for(std::string_view app_id) const {
+  Identity e = identity;
+  if (const auto it = game_identity.find(std::string(app_id)); it != game_identity.end()) {
+    if (!it->second.fingerprint.empty()) e.fingerprint = it->second.fingerprint;
+    if (!it->second.device_id.empty()) e.device_id = it->second.device_id;
+    if (!it->second.wifi_mac.empty()) e.wifi_mac = it->second.wifi_mac;
+    for (const auto &[key, value] : it->second.props)
+      if (!value.empty()) e.props[key] = value;
+    if (it->second.change_fingerprint) e.change_fingerprint = it->second.change_fingerprint;
+  }
+  return e;
+}
+namespace {
+std::string_view device_for_manifest(std::string_view name) {
+  if (name == "quest3" || name == "eureka") return "eureka";
+  if (name == "questpro" || name == "cambria") return "seacliff";
+  if (name == "quest2" || name == "hollywood" || name == "delmar") return "hollywood";
+  if (name == "quest" || name == "monterey") return "monterey";
+  return {};
+}
+std::string random_digits(std::size_t count, std::uint64_t state) {
+  std::string out;
+  out.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+    out += char('0' + ((state >> 33) % 10));
+  }
+  if (!out.empty() && out[0] == '0') out[0] = char('1' + ((state >> 40) % 9));
+  return out;
+}
+} // namespace
+std::string device_name_for(std::string_view headset, std::string_view supported_devices) {
+  if (!headset.empty() && controls::emulated_known(controls::kHeadsets, headset)) {
+    if (const auto device = device_for_manifest(headset); !device.empty()) return std::string(device);
+  }
+  auto listed = [&](std::string_view name) {
+    for (auto rest = supported_devices; !rest.empty();) {
+      const auto end = rest.find('|');
+      if (rest.substr(0, end) == name) return true;
+      if (end == std::string_view::npos) break;
+      rest.remove_prefix(end + 1);
+    }
+    return false;
+  };
+  if (listed("quest3") || listed("eureka")) return "eureka";
+  if (listed("questpro") || listed("cambria")) return "seacliff";
+  if (listed("quest2") || listed("hollywood") || listed("delmar")) return "hollywood";
+  if (listed("quest") || listed("monterey")) return "monterey";
+  return "monterey";
+}
+std::string default_fingerprint(std::string_view device) {
+  const auto d = std::string(device.empty() ? std::string_view("eureka") : device);
+  return "oculus/" + d + "/" + d + ":12/Venture/0:user/release-keys";
+}
+std::string randomized_fingerprint(std::string_view fingerprint) {
+  std::array<std::string_view, 6> parts{};
+  bool ok = true;
+  auto rest = fingerprint;
+  for (std::size_t i = 0; i < 5; ++i) {
+    const auto slash = rest.find('/');
+    if (slash == std::string_view::npos) {
+      ok = false;
+      break;
+    }
+    parts[i] = rest.substr(0, slash);
+    rest.remove_prefix(slash + 1);
+  }
+  if (ok) parts[5] = rest;
+  std::uint64_t seed = 0;
+  for (const char c : random_account_key() + random_account_key()) {
+    seed = (seed << 4) | std::uint64_t(c >= '0' && c <= '9' ? c - '0' : c - 'a' + 10);
+  }
+  const auto build = "SQ3A." + random_digits(6, seed) + "." + random_digits(3, seed ^ 0x9e3779b97f4a7c15ULL) + ".A1";
+  const auto incremental = random_digits(9, seed ^ 0xd1b54a32d192ed03ULL);
+  if (ok && !parts[0].empty() && !parts[1].empty() && !parts[2].empty() && !parts[4].empty()) {
+    const auto colon_device = parts[2].find(':');
+    const auto colon_type = parts[4].find(':');
+    if (colon_device != std::string_view::npos && colon_type != std::string_view::npos) {
+      std::string out;
+      out.reserve(fingerprint.size() + build.size() + incremental.size());
+      out += parts[0]; out += '/'; out += parts[1]; out += '/'; out += parts[2]; out += '/';
+      out += build; out += '/'; out += incremental; out += parts[4].substr(colon_type); out += '/'; out += parts[5];
+      return out;
+    }
+  }
+  return "oculus/eureka/eureka:12/" + build + "/" + incremental + ":user/release-keys";
+}
+std::string random_device_id() {
+  return (random_account_key() + random_account_key()).substr(0, 16);
+}
+namespace {
+std::uint64_t fresh_seed() {
+  std::uint64_t seed = 0;
+  for (const char c : random_account_key() + random_account_key())
+    seed = (seed << 4) | std::uint64_t(c >= '0' && c <= '9' ? c - '0' : c - 'a' + 10);
+  return seed;
+}
+std::string random_build_id(std::uint64_t seed) {
+  return "SQ3A." + random_digits(6, seed) + "." + random_digits(3, seed ^ 0x9e3779b97f4a7c15ULL) + ".A1";
+}
+std::string random_pick(std::initializer_list<std::string_view> values, std::uint64_t seed) {
+  return std::string(values.begin()[size_t(seed % values.size())]);
+}
+std::string random_upper_hex(std::size_t count) {
+  std::string hex = random_account_key() + random_account_key();
+  std::string out;
+  out.reserve(count);
+  for (char c : hex) {
+    if (out.size() == count) break;
+    out += char(c >= 'a' && c <= 'f' ? c - 'a' + 'A' : c);
+  }
+  return out;
+}
+constexpr std::array<std::string_view, 16> kIdentityProps{
+    "ro.product.brand",       "ro.product.manufacturer",      "ro.product.model",
+    "ro.product.device",      "ro.product.name",             "ro.product.board",
+    "ro.hardware",            "ro.build.id",                 "ro.build.display.id",
+    "ro.build.host",          "ro.build.user",               "ro.build.type",
+    "ro.build.tags",          "ro.build.version.incremental", "ro.build.date.utc",
+    "ro.serialno"};
+std::string default_model_for_device(std::string_view device) {
+  if (device == "eureka") return "Quest 3";
+  if (device == "hollywood") return "Quest 2";
+  if (device == "seacliff") return "Quest Pro";
+  if (device == "monterey") return "Quest";
+  return device.empty() ? "Quest 3" : std::string(device);
+}
+} // namespace
+bool valid_identity_prop_key(std::string_view key) {
+  return std::ranges::find(kIdentityProps, key) != kIdentityProps.end();
+}
+bool valid_identity_prop_value(std::string_view key, std::string_view value) {
+  if (!valid_identity_prop_key(key)) return false;
+  if (key == "ro.build.date.utc") return digits(value, 1, 12);
+  return !value.empty() && value.size() <= 91 &&
+         std::ranges::all_of(value, [](unsigned char c) { return c >= 0x20 && c < 0x7f; });
+}
+std::string default_identity_prop(std::string_view key, std::string_view device) {
+  const auto d = device.empty() ? std::string("eureka") : std::string(device);
+  if (key == "ro.product.brand") return "oculus";
+  if (key == "ro.product.manufacturer") return "Oculus";
+  if (key == "ro.product.model") return default_model_for_device(d);
+  if (key == "ro.product.device" || key == "ro.product.name" || key == "ro.product.board" ||
+      key == "ro.hardware")
+    return d;
+  if (key == "ro.build.id" || key == "ro.build.display.id") return "Venture";
+  if (key == "ro.build.host") return "venture";
+  if (key == "ro.build.user") return "unknown";
+  if (key == "ro.build.type") return "user";
+  if (key == "ro.build.tags") return "release-keys";
+  if (key == "ro.build.version.incremental") return "1";
+  if (key == "ro.build.date.utc") return "1646092800";
+  if (key == "ro.serialno") return "unknown";
+  return {};
+}
+std::string random_identity_prop(std::string_view key, std::string_view device) {
+  if (!valid_identity_prop_key(key)) return {};
+  const auto seed = fresh_seed();
+  if (key == "ro.product.brand") return random_pick({"oculus", "meta"}, seed);
+  if (key == "ro.product.manufacturer") return random_pick({"Oculus", "Meta"}, seed);
+  if (key == "ro.product.model") return random_pick({"Quest 3", "Quest 2", "Quest Pro", "Quest"}, seed);
+  if (key == "ro.product.device" || key == "ro.product.name" || key == "ro.product.board" ||
+      key == "ro.hardware")
+    return random_pick({"eureka", "hollywood", "seacliff", "monterey"}, seed);
+  if (key == "ro.build.id" || key == "ro.build.display.id") return random_build_id(seed);
+  if (key == "ro.build.host") return "build-" + random_account_key().substr(0, 8);
+  if (key == "ro.build.user") return "build" + random_digits(4, seed);
+  if (key == "ro.build.type") return random_pick({"user", "userdebug", "eng"}, seed);
+  if (key == "ro.build.tags") return random_pick({"release-keys", "test-keys", "dev-keys"}, seed);
+  if (key == "ro.build.version.incremental") return random_digits(9, seed);
+  if (key == "ro.build.date.utc")
+    return std::to_string(1640995200ULL + seed % (126230400ULL));
+  if (key == "ro.serialno") return random_upper_hex(12);
+  return default_identity_prop(key, device);
+}
+std::string random_wifi_mac() {
+  std::string hex = random_account_key() + random_account_key();
+  std::string out;
+  out.reserve(17);
+  for (std::size_t i = 0; i < 6; ++i) {
+    unsigned v = 0;
+    for (std::size_t k = 0; k < 2; ++k) {
+      const char c = hex[(i * 2 + k) % hex.size()];
+      v = v * 16 + unsigned(c >= '0' && c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+    if (i == 0) v = 0x02u | (v & 0xfeu);
+    if (i) out += ':';
+    static constexpr char kHex[] = "0123456789abcdef";
+    out += kHex[v >> 4];
+    out += kHex[v & 15];
+  }
+  return out;
+}
+bool valid_wifi_mac(std::string_view value) {
+  if (value.size() != 17) return false;
+  for (std::size_t i = 0; i < value.size(); ++i) {
+    if (i % 3 == 2) {
+      if (value[i] != ':') return false;
+    } else if (!((value[i] >= '0' && value[i] <= '9') || (value[i] >= 'a' && value[i] <= 'f'))) {
+      return false;
+    }
+  }
+  return true;
+}
+std::optional<std::string> android_device_id(const fs::path &user_dir, const fs::path &apk) {
+  std::ifstream in(user_dir / "settings_ssaid.key");
+  if (!in) return std::nullopt;
+  std::string key_hex;
+  std::getline(in, key_hex);
+  const auto hex_digit = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  while (!key_hex.empty() && std::isspace(static_cast<unsigned char>(key_hex.back()))) key_hex.pop_back();
+  std::size_t start = 0;
+  while (start < key_hex.size() && std::isspace(static_cast<unsigned char>(key_hex[start]))) ++start;
+  key_hex.erase(0, start);
+  if (key_hex.size() != 64) throw std::runtime_error("settings_ssaid.key is invalid");
+  std::vector<std::uint8_t> key(32);
+  for (std::size_t i = 0; i < key.size(); ++i) {
+    const int hi = hex_digit(key_hex[2 * i]), lo = hex_digit(key_hex[2 * i + 1]);
+    if (hi < 0 || lo < 0) throw std::runtime_error("settings_ssaid.key is invalid");
+    key[i] = std::uint8_t(hi << 4 | lo);
+  }
+  const auto certs = android::signing_certificates(apk);
+  std::vector<std::uint8_t> message;
+  for (const auto &cert : certs) {
+    const auto n = static_cast<std::uint32_t>(cert.size());
+    message.push_back(std::uint8_t(n >> 24));
+    message.push_back(std::uint8_t(n >> 16));
+    message.push_back(std::uint8_t(n >> 8));
+    message.push_back(std::uint8_t(n));
+    message.insert(message.end(), cert.begin(), cert.end());
+  }
+  return digest::hmac_sha256(key, message).substr(0, 16);
+}
 Settings Settings::load(const fs::path &data) {
   auto s = defaults(data);
   if (!fs::exists(data / "settings.json"))
@@ -907,6 +1149,30 @@ Settings Settings::load(const fs::path &data) {
     for (const auto& [id, o] : games.items())
       if (id.size() <= 64)
         if (const auto e = emulated(o); e != Emulated{}) s.game_emulated[id] = e;
+  auto identity = [](const Json& o) {
+    Identity e;
+    if (!o.is_object()) return e;
+    if (auto fp = str(o, "fingerprint"); !fp.empty() && fp.size() <= 200 &&
+        std::ranges::all_of(fp, [](unsigned char c) { return c >= 0x20 && c < 0x7f; }))
+      e.fingerprint = fp;
+    if (auto id = str(o, "deviceId"); id.size() == 16 &&
+        std::ranges::all_of(id, [](unsigned char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+      e.device_id = id;
+    if (const auto& randomize = field(o, "changeFingerprintOnStart"); randomize.is_boolean())
+      e.change_fingerprint = randomize.get<bool>();
+    if (const auto mac = str(o, "wifiMac"); valid_wifi_mac(mac)) e.wifi_mac = mac;
+    if (const auto& props = field(o, "props"); props.is_object() && props.size() <= kIdentityProps.size() * 2)
+      for (const auto& [key, value] : props.items())
+        if (valid_identity_prop_key(key) && value.is_string()) {
+          const auto text = value.get<std::string>();
+          if (valid_identity_prop_value(key, text)) e.props[key] = text;
+        }
+    return e;
+  };
+  s.identity = identity(field(j, "identity"));
+  if (const auto& games = field(j, "gameIdentity"); games.is_object())
+    for (const auto& [id, o] : games.items())
+      if (id.size() <= 64 && o.is_object()) s.game_identity[id] = identity(o);
   if (auto hmd = str(j, "storeHeadset"); meta::store_headset_known(hmd) && hmd != meta::kDefaultStoreHeadset)
     s.store_headset = hmd;
   meta::set_store_headset(s.store_headset);
@@ -1032,6 +1298,27 @@ void Settings::save(const fs::path &data) const {
       if (e != Emulated{}) games[id] = emulated_json(e);
     if (!games.empty()) j["gameEmulated"] = std::move(games);
   }
+  {
+    auto identity_json = [](const Identity& value) {
+      Json o = Json::object();
+      if (!value.fingerprint.empty()) o["fingerprint"] = value.fingerprint;
+      if (value.change_fingerprint) o["changeFingerprintOnStart"] = *value.change_fingerprint;
+      if (!value.device_id.empty()) o["deviceId"] = value.device_id;
+      if (!value.wifi_mac.empty()) o["wifiMac"] = value.wifi_mac;
+      if (!value.props.empty()) {
+        Json props = Json::object();
+        for (const auto& [key, text] : value.props)
+          if (valid_identity_prop_key(key) && valid_identity_prop_value(key, text)) props[key] = text;
+        if (!props.empty()) o["props"] = std::move(props);
+      }
+      return o;
+    };
+    if (identity != Identity{}) j["identity"] = identity_json(identity);
+    Json games = Json::object();
+    for (const auto& [id, value] : game_identity)
+      if (value != Identity{}) games[id] = identity_json(value);
+    if (!games.empty()) j["gameIdentity"] = std::move(games);
+  }
   if (!store_headset.empty()) j["storeHeadset"] = store_headset;
   j["display"] = display_to_json(display);
   Json games_display = Json::object();
@@ -1088,6 +1375,16 @@ std::vector<std::pair<std::string, std::string>> launch_environment(const Settin
   const auto emulated = s.emulated_for(app_id);
   if (!emulated.headset.empty()) environment.push_back({"VENTURE_HEADSET", emulated.headset});
   if (!emulated.controller.empty()) environment.push_back({"VENTURE_CONTROLLER", emulated.controller});
+  // The game's custom fingerprint and Android device ID; always set, so an
+  // inherited value never overrides an empty setting.
+  const auto identity = s.identity_for(app_id);
+  environment.push_back({"VENTURE_FINGERPRINT", identity.fingerprint});
+  environment.push_back({"VENTURE_ANDROID_ID", identity.device_id});
+  environment.push_back({"VENTURE_WIFI_MAC", identity.wifi_mac});
+  Json spoof_props = Json::object();
+  for (const auto &[key, value] : identity.props)
+    if (valid_identity_prop_key(key) && valid_identity_prop_value(key, value)) spoof_props[key] = value;
+  environment.push_back({"VENTURE_SPOOF_PROPS", spoof_props.dump()});
   // The color key passthrough color, only when the user chose it; empty otherwise.
   environment.push_back({"VENTURE_PASSTHROUGH_KEY", s.passthrough && s.color_key ? s.key_color : ""});
   if (!s.game_language.empty()) environment.push_back({"VENTURE_LOCALE", s.game_language});

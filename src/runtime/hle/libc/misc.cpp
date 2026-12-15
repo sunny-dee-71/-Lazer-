@@ -59,6 +59,15 @@ const std::map<std::string, Property>& properties() {
         {"ro.product.name", std::string(device.device)},
         {"ro.product.board", std::string(device.device)},
         {"ro.hardware", std::string(device.device)},
+        {"ro.build.id", "Venture"},
+        {"ro.build.display.id", "Venture"},
+        {"ro.build.host", "venture"},
+        {"ro.build.user", "unknown"},
+        {"ro.build.type", "user"},
+        {"ro.build.tags", "release-keys"},
+        {"ro.build.version.incremental", "1"},
+        {"ro.build.date.utc", "1646092800"},
+        {"ro.serialno", "unknown"},
         {"ro.build.version.sdk", std::to_string(process_config().sdk_level)},
         {"ro.build.version.release", "12"},
         {"ro.build.version.codename", "REL"},
@@ -70,12 +79,14 @@ const std::map<std::string, Property>& properties() {
         // may supply the installed firmware's value through ProcessConfig.
         {"ro.build.fingerprint", "oculus/" + std::string(device.device) + "/" +
                                      std::string(device.device) + ":12/Venture/0:user/release-keys"}};
+    // No unverified ro.board.platform guess, and no ro.kernel.qemu property.
+    // Spoofed properties apply before the product partitions are copied, so
+    // ro.product.<partition>.* values follow the spoofed base values.
+    for (const auto& [name, value] : process_config().properties) defaults[name] = value;
     for (auto partition : {"system", "system_ext", "product", "vendor", "odm", "bootimage"})
       for (auto field : {"manufacturer", "model", "brand", "device", "name"})
         defaults["ro.product." + std::string(partition) + "." + field] =
             defaults.at("ro.product." + std::string(field));
-    // No unverified ro.board.platform guess, and no ro.kernel.qemu property.
-    for (const auto& [name, value] : process_config().properties) defaults[name] = value;
     std::map<std::string, Property> result;
     for (auto& [name, value] : defaults) {
       // PROP_VALUE_MAX=92 for the legacy APIs; read_callback supports long ro.*.
