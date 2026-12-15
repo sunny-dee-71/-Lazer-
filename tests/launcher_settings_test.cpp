@@ -52,7 +52,7 @@ TEST_CASE("Device identity settings round trip, resolve per game, and launch env
   settings.game_identity["com.example.game"] = library::Settings::Identity{
       "oculus/monterey/monterey:12/GAME/456:user/release-keys", false, "0123456789abcdef",
       "02:11:22:33:44:55",
-      {{"ro.product.model", "Quest 2"}, {"ro.product.device", "hollywood"}, {"ro.build.id", "GAMEID"}}};
+      {{"ro.serialno", "SERIAL123456"}}};
   settings.save(profile.root);
   const auto loaded = library::Settings::load(profile.root);
   CHECK(loaded.identity == settings.identity);
@@ -71,14 +71,15 @@ TEST_CASE("Device identity settings round trip, resolve per game, and launch env
   CHECK(value(game_env, "VENTURE_FINGERPRINT") == "oculus/monterey/monterey:12/GAME/456:user/release-keys");
   CHECK(value(game_env, "VENTURE_ANDROID_ID") == "0123456789abcdef");
   CHECK(value(game_env, "VENTURE_WIFI_MAC") == "02:11:22:33:44:55");
-  CHECK(Json::parse(value(game_env, "VENTURE_SPOOF_PROPS")).at("ro.product.model") == "Quest 2");
+  CHECK(Json::parse(value(game_env, "VENTURE_SPOOF_PROPS")).at("ro.serialno") == "SERIAL123456");
   CHECK(value(global_env, "VENTURE_FINGERPRINT") == "oculus/eureka/eureka:12/GLOBAL/123:user/release-keys");
   CHECK(value(global_env, "VENTURE_ANDROID_ID").empty());
   CHECK(value(global_env, "VENTURE_SPOOF_PROPS") == "{}");
   // Invalid saved identities are ignored.
   paths::atomic_write(profile.root / "settings.json",
       Json{{"identity", {{"fingerprint", "bad\nvalue"}, {"deviceId", "not-a-device-id"},
-                         {"wifiMac", "bad"}, {"props", {{"ro.product.model", "bad\nvalue"}, {"ro.build.version.sdk", "99"}}},
+                         {"wifiMac", "bad"}, {"props", {{"ro.serialno", "bad\nvalue"}, {"ro.product.model", "Quest 2"},
+                                                      {"ro.build.version.sdk", "99"}}},
                          {"changeFingerprintOnStart", true}}},
            {"gameIdentity", {{"com.example.game", {{"deviceId", "0123456789ABCDEF"}}}}}}.dump());
   const auto invalid = library::Settings::load(profile.root);
@@ -95,27 +96,24 @@ TEST_CASE("Spoof properties have defaults, validation and new generated values")
   CHECK(library::default_identity_prop("ro.product.device", "eureka") == "eureka");
   CHECK(library::default_identity_prop("ro.build.id", "eureka") == "Venture");
   CHECK(library::default_identity_prop("ro.build.date.utc", "eureka") == "1646092800");
-  CHECK(library::valid_identity_prop_key("ro.product.model"));
-  CHECK(library::valid_identity_prop_key("ro.build.date.utc"));
+  CHECK(library::valid_identity_prop_key("ro.serialno"));
+  CHECK_FALSE(library::valid_identity_prop_key("ro.product.model"));
+  CHECK_FALSE(library::valid_identity_prop_key("ro.product.brand"));
+  CHECK_FALSE(library::valid_identity_prop_key("ro.build.id"));
   CHECK_FALSE(library::valid_identity_prop_key("ro.build.version.sdk"));
-  CHECK(library::valid_identity_prop_value("ro.product.model", "Quest 3"));
-  CHECK_FALSE(library::valid_identity_prop_value("ro.product.model", "bad\nvalue"));
-  CHECK(library::valid_identity_prop_value("ro.build.date.utc", "1700000000"));
-  CHECK_FALSE(library::valid_identity_prop_value("ro.build.date.utc", "1700x"));
+  CHECK(library::valid_identity_prop_value("ro.serialno", "SERIAL123456"));
+  CHECK_FALSE(library::valid_identity_prop_value("ro.serialno", "bad\nvalue"));
+  CHECK_FALSE(library::valid_identity_prop_value("ro.product.model", "Quest 3"));
   const auto mac = library::random_wifi_mac();
   CHECK(library::valid_wifi_mac(mac));
   CHECK(mac != "02:00:00:00:00:00");
   CHECK((mac[1] != '1' && mac[1] != '3' && mac[1] != '5' && mac[1] != '7' && mac[1] != '9' && mac[1] != 'b' &&
          mac[1] != 'd' && mac[1] != 'f'));
   CHECK_FALSE(library::valid_wifi_mac("02:00:00:00:00"));
-  for (const auto* key : {"ro.product.brand", "ro.product.manufacturer", "ro.product.model",
-                          "ro.product.device", "ro.product.name", "ro.product.board", "ro.hardware",
-                          "ro.build.id", "ro.build.display.id", "ro.build.host", "ro.build.user",
-                          "ro.build.type", "ro.build.tags", "ro.build.version.incremental",
-                          "ro.build.date.utc", "ro.serialno"}) {
-    const auto value = library::random_identity_prop(key, "eureka");
-    CHECK(library::valid_identity_prop_value(key, value));
-  }
+  const auto serial = library::random_identity_prop("ro.serialno", "eureka");
+  CHECK(library::valid_identity_prop_value("ro.serialno", serial));
+  CHECK(serial.size() == 12);
+  CHECK(library::random_identity_prop("ro.product.model", "eureka").empty());
 }
 TEST_CASE("Fingerprints follow the emulated headset and randomize their build") {
   CHECK(library::device_name_for("quest3", {}) == "eureka");

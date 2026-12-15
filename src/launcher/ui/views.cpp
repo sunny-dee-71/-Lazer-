@@ -8046,57 +8046,20 @@ void App::draw_spoof_rows(const meta::Game* game) {
     const char* label;
   };
   static constexpr PropRow props[] = {
-      {"ro.product.manufacturer", mark("Manufacturer")},
-      {"ro.product.brand", mark("Brand")},
-      {"ro.product.model", mark("Model")},
-      {"ro.product.device", mark("Device")},
-      {"ro.product.name", mark("Product")},
-      {"ro.product.board", mark("Board")},
-      {"ro.hardware", mark("Hardware")},
-      {"ro.build.id", mark("Build ID")},
-      {"ro.build.display.id", mark("Display ID")},
-      {"ro.build.host", mark("Host")},
-      {"ro.build.user", mark("Build user")},
-      {"ro.build.type", mark("Build type")},
-      {"ro.build.tags", mark("Build tags")},
-      {"ro.build.version.incremental", mark("Incremental")},
-      {"ro.build.date.utc", mark("Build time (Unix seconds)")},
       {"ro.serialno", mark("Serial")},
-  };
-  auto headset_prop = [](std::string_view key) {
-    return key == "ro.product.model" || key == "ro.product.device" || key == "ro.product.name" ||
-           key == "ro.product.board" || key == "ro.hardware";
   };
   for (const auto& p : props) {
     const auto it = identity.props.find(p.key);
     const bool overridden = it != identity.props.end() && !it->second.empty();
     const std::string automatic_value = library::default_identity_prop(p.key, default_device);
-    const bool automatic = automatic_per_game && !overridden && headset_prop(p.key);
-    const std::string shown = automatic ? i18n::tr("Automatic (per game)") : (overridden ? it->second : automatic_value);
+    const std::string shown = overridden ? it->second : automatic_value;
     const auto title = i18n::translate(p.label);
     value_row(p.key, title, shown, true, edit, change);
-    if (edit) begin_edit(p.key, title, automatic ? std::string() : (overridden ? it->second : automatic_value));
+    if (edit) begin_edit(p.key, title, overridden ? it->second : automatic_value);
     if (change) {
       const auto next = library::random_identity_prop(p.key, default_device);
       apply_identity([&](Identity& entry) { entry.props[p.key] = next; });
     }
-  }
-
-  struct LockedRow {
-    const char* label;
-    std::string value;
-  };
-  const LockedRow locked[] = {
-      {mark("Android version"), "12"},
-      {mark("Android SDK"), "32"},
-      {mark("Codename"), "REL"},
-      {mark("CPU ABI"), i18n::translate(mark("Automatic (from APK)"))},
-      {mark("SoC and SKU"), "unknown"},
-      {mark("Debuggable"), "0"},
-      {mark("Secure"), "1"},
-  };
-  for (const auto& row : locked) {
-    value_row(row.label, i18n::translate(row.label), row.value, false, edit, change);
   }
 
   bool regenerate_all = false, reset_all = false;
@@ -8121,7 +8084,9 @@ void App::draw_spoof_rows(const meta::Game* game) {
       entry.fingerprint = library::randomized_fingerprint(fp_base);
       entry.device_id = library::random_device_id();
       entry.wifi_mac = library::random_wifi_mac();
-      for (const auto& p : props) entry.props[p.key] = library::random_identity_prop(p.key, default_device);
+      for (const auto& p : props)
+        if (library::valid_identity_prop_key(p.key))
+          entry.props[p.key] = library::random_identity_prop(p.key, default_device);
     });
   }
   if (reset_all) {

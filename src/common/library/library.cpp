@@ -958,18 +958,6 @@ std::string random_device_id() {
   return (random_account_key() + random_account_key()).substr(0, 16);
 }
 namespace {
-std::uint64_t fresh_seed() {
-  std::uint64_t seed = 0;
-  for (const char c : random_account_key() + random_account_key())
-    seed = (seed << 4) | std::uint64_t(c >= '0' && c <= '9' ? c - '0' : c - 'a' + 10);
-  return seed;
-}
-std::string random_build_id(std::uint64_t seed) {
-  return "SQ3A." + random_digits(6, seed) + "." + random_digits(3, seed ^ 0x9e3779b97f4a7c15ULL) + ".A1";
-}
-std::string random_pick(std::initializer_list<std::string_view> values, std::uint64_t seed) {
-  return std::string(values.begin()[size_t(seed % values.size())]);
-}
 std::string random_upper_hex(std::size_t count) {
   std::string hex = random_account_key() + random_account_key();
   std::string out;
@@ -980,13 +968,8 @@ std::string random_upper_hex(std::size_t count) {
   }
   return out;
 }
-constexpr std::array<std::string_view, 16> kIdentityProps{
-    "ro.product.brand",       "ro.product.manufacturer",      "ro.product.model",
-    "ro.product.device",      "ro.product.name",             "ro.product.board",
-    "ro.hardware",            "ro.build.id",                 "ro.build.display.id",
-    "ro.build.host",          "ro.build.user",               "ro.build.type",
-    "ro.build.tags",          "ro.build.version.incremental", "ro.build.date.utc",
-    "ro.serialno"};
+// Only device identifiers are spoofable; build and product properties stay fixed.
+constexpr std::array<std::string_view, 1> kIdentityProps{"ro.serialno"};
 std::string default_model_for_device(std::string_view device) {
   if (device == "eureka") return "Quest 3";
   if (device == "hollywood") return "Quest 2";
@@ -1000,7 +983,6 @@ bool valid_identity_prop_key(std::string_view key) {
 }
 bool valid_identity_prop_value(std::string_view key, std::string_view value) {
   if (!valid_identity_prop_key(key)) return false;
-  if (key == "ro.build.date.utc") return digits(value, 1, 12);
   return !value.empty() && value.size() <= 91 &&
          std::ranges::all_of(value, [](unsigned char c) { return c >= 0x20 && c < 0x7f; });
 }
@@ -1024,21 +1006,6 @@ std::string default_identity_prop(std::string_view key, std::string_view device)
 }
 std::string random_identity_prop(std::string_view key, std::string_view device) {
   if (!valid_identity_prop_key(key)) return {};
-  const auto seed = fresh_seed();
-  if (key == "ro.product.brand") return random_pick({"oculus", "meta"}, seed);
-  if (key == "ro.product.manufacturer") return random_pick({"Oculus", "Meta"}, seed);
-  if (key == "ro.product.model") return random_pick({"Quest 3", "Quest 2", "Quest Pro", "Quest"}, seed);
-  if (key == "ro.product.device" || key == "ro.product.name" || key == "ro.product.board" ||
-      key == "ro.hardware")
-    return random_pick({"eureka", "hollywood", "seacliff", "monterey"}, seed);
-  if (key == "ro.build.id" || key == "ro.build.display.id") return random_build_id(seed);
-  if (key == "ro.build.host") return "build-" + random_account_key().substr(0, 8);
-  if (key == "ro.build.user") return "build" + random_digits(4, seed);
-  if (key == "ro.build.type") return random_pick({"user", "userdebug", "eng"}, seed);
-  if (key == "ro.build.tags") return random_pick({"release-keys", "test-keys", "dev-keys"}, seed);
-  if (key == "ro.build.version.incremental") return random_digits(9, seed);
-  if (key == "ro.build.date.utc")
-    return std::to_string(1640995200ULL + seed % (126230400ULL));
   if (key == "ro.serialno") return random_upper_hex(12);
   return default_identity_prop(key, device);
 }
