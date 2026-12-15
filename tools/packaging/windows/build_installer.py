@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 NSI = HERE / "venture.nsi"
 MANIFEST = "release-files.json"
-REQUIRED = ("lazer.exe", "venture-runtime.exe")
+REQUIRED = ("venture.exe", "venture-runtime.exe")
 
 
 def project_version():

@@ -173,7 +173,10 @@ def scan(layout, forbidden, users=(), hosts=(), third_party=THIRD_PARTY):
                 own.append((rb"(?<![a-z0-9._~-])" + re.escape(literal) + rb"(?![a-z0-9._~-])", (literal,)))
     token = lambda value, inner: rb"(?<![a-z0-9])" + inner(re.escape(value.lower().encode())) + rb"(?![a-z0-9])"
     own += [(token(value, lambda v: v), (value.lower().encode(),)) for value in sorted(set(hosts)) if value]
-    own += [(token(value, lambda v: rb"(?:(?<=[/\\@])" + v + rb"|" + v + rb"(?=[/\\@]))"), (value.lower().encode(),))
+    account = lambda value: (
+        rb"(?<![a-z0-9._-])(?:(?<=[/\\@])" + re.escape(value.lower().encode())
+        + rb"|" + re.escape(value.lower().encode()) + rb"(?=[/\\@]))(?![a-z0-9._-])")
+    own += [(re.compile(account(value)), (value.lower().encode(),))
             for value in sorted(set(users)) if value]
     drive = rb"(?<![a-z0-9])[a-z]:[/\\](?![/\\])"
     # A drive-rooted path through one of these directories holds /dir/ with either slash on each side.
@@ -498,7 +501,7 @@ def _package_locked(build, output, angle, strip, readobj):
     windows = system == "Windows"
     host_windows = os.name == "nt"
     suffix = ".exe" if windows else ""
-    names = ["lazer" + suffix, "venture-cli" + suffix, "venture-runtime" + suffix, "venture-framework.jar",
+    names = ["venture" + suffix, "venture-cli" + suffix, "venture-runtime" + suffix, "venture-framework.jar",
              "venture-java-bridge.jar"]
     if windows:
         names += ["libEGL.dll", "libGLESv2.dll"]

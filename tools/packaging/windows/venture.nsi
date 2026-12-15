@@ -51,7 +51,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
   !define MUI_UNICON "${ICON}"
 !endif
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\lazer.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\venture.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start Lazer"
 ; The finish page's second checkbox creates an optional desktop shortcut.
 !define MUI_FINISHPAGE_SHOWREADME ""
@@ -157,6 +157,11 @@ Function .onInit
   ${OrIfNot} ${AtLeastWin10}
     MessageBox MB_ICONSTOP|MB_OK "Lazer needs 64-bit Windows 10 or 11." /SD IDOK
     Abort
+  ${EndIf}
+  ; Move the previous default install; keep registered custom locations.
+  ${If} $INSTDIR == "$LOCALAPPDATA\Programs\Venture"
+    StrCpy $LegacyInstallDir $INSTDIR
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Lazer"
   ${EndIf}
   ; This release's file list, for finding files of the folder still in use.
   InitPluginsDir
@@ -311,7 +316,7 @@ Function un.onInit
 FunctionEnd
 
 Function DesktopShortcut
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\lazer.exe"
+  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\venture.exe"
 FunctionEnd
 
 Section "Venture" SecMain
@@ -369,11 +374,11 @@ Section "Venture" SecMain
     StrCpy $INSTDIR $0
   ${EndIf}
 
-  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\lazer.exe"
+  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\venture.exe"
   WriteRegStr HKCU "${APP_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\lazer.exe"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\venture.exe"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'

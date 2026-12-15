@@ -44,6 +44,21 @@ typedef struct LazerHostApiV2 {
   int (*remove_esp_shader)(void* context, const char* module_id,
                            const char* shader_name);
   void (*log)(void* context, uint32_t level, const char* message);
+  /* Appended fields are optional to older mods; check struct_size first.
+     Integer-returning operations use 0 for success. */
+  int (*read_bytes)(void* context, uint64_t guest_addr, uint8_t* out,
+                    size_t size);
+  int (*write_bytes)(void* context, uint64_t guest_addr, const uint8_t* data,
+                     size_t size);
+  uint64_t (*pattern_scan)(void* context, uint64_t start_addr, size_t size,
+                           const char* ida_pattern);
+  uint64_t (*get_module_base)(void* context, const char* module_name);
+  uint64_t (*get_module_size)(void* context, const char* module_name);
+  uint64_t (*alloc_guest_memory)(void* context, size_t size);
+  int (*free_guest_memory)(void* context, uint64_t guest_addr);
+  int (*call_guest_function)(void* context, uint64_t function_addr,
+                             const uint64_t* args, size_t arg_count,
+                             uint64_t* result);
 } LazerHostApiV2;
 
 typedef int (*LazerModInitV2)(const LazerHostApiV2* host);

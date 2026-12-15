@@ -102,7 +102,7 @@ BEGIN
       VALUE "FileDescription", "Lazer\0"
       VALUE "FileVersion", "@PROJECT_VERSION@\0"
       VALUE "InternalName", "lazer\0"
-      VALUE "OriginalFilename", "lazer.exe\0"
+      VALUE "OriginalFilename", "venture.exe\0"
       VALUE "ProductName", "Lazer\0"
       VALUE "ProductVersion", "@PROJECT_VERSION@\0"
     END

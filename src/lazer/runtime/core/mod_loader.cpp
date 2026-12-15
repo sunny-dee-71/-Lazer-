@@ -4,6 +4,7 @@
 #include "common/log.h"
 #include "lazer/common/mod_api.h"
 #include "lazer/common/mods.h"
+#include "lazer/runtime/core/guest_api.h"
 #include "common/paths.h"
 #include "common/saves_migration.h"
 #include "core/process.h"
@@ -37,6 +38,7 @@ struct RuntimeMod {
   std::vector<LazerModuleV2> modules;
   std::vector<std::string> registered_modules;
   LazerHostApiV2 api{};
+  lazer::GuestApi guest_api;
 #ifdef _WIN32
   HMODULE handle{};
 #endif
@@ -181,6 +183,124 @@ void mod_log(void*, std::uint32_t level, const char* message) {
     log::warn("mod", "{}", text);
   else
     log::info("mod", "{}", text);
+}
+
+int read_guest_bytes(void* context, std::uint64_t address, std::uint8_t* out,
+                     std::size_t size) {
+  if (!context || !out) return 1;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.read_bytes(address, out, size)
+               ? 0
+               : 2;
+  } catch (const std::exception& error) {
+    log::error("mod", "Guest memory read failed: {}", error.what());
+    return 3;
+  } catch (...) {
+    log::error("mod", "Guest memory read failed with an unknown error.");
+    return 3;
+  }
+}
+
+int write_guest_bytes(void* context, std::uint64_t address,
+                      const std::uint8_t* data, std::size_t size) {
+  if (!context || !data) return 1;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.write_bytes(address, data, size)
+               ? 0
+               : 2;
+  } catch (const std::exception& error) {
+    log::error("mod", "Guest memory write failed: {}", error.what());
+    return 3;
+  } catch (...) {
+    log::error("mod", "Guest memory write failed with an unknown error.");
+    return 3;
+  }
+}
+
+std::uint64_t scan_guest_pattern(void* context, std::uint64_t address,
+                                 std::size_t size, const char* pattern) {
+  if (!context || !pattern) return 0;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.pattern_scan(
+        address, size, pattern);
+  } catch (const std::exception& error) {
+    log::error("mod", "Guest pattern scan failed: {}", error.what());
+    return 0;
+  } catch (...) {
+    log::error("mod", "Guest pattern scan failed with an unknown error.");
+    return 0;
+  }
+}
+
+std::uint64_t guest_module_base(void* context, const char* name) {
+  if (!context || !name) return 0;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.module_base(name);
+  } catch (const std::exception& error) {
+    log::error("mod", "Module lookup failed: {}", error.what());
+    return 0;
+  } catch (...) {
+    log::error("mod", "Module lookup failed with an unknown error.");
+    return 0;
+  }
+}
+
+std::uint64_t guest_module_size(void* context, const char* name) {
+  if (!context || !name) return 0;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.module_size(name);
+  } catch (const std::exception& error) {
+    log::error("mod", "Module size lookup failed: {}", error.what());
+    return 0;
+  } catch (...) {
+    log::error("mod", "Module size lookup failed with an unknown error.");
+    return 0;
+  }
+}
+
+std::uint64_t allocate_guest_memory(void* context, std::size_t size) {
+  if (!context) return 0;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.allocate(size);
+  } catch (const std::exception& error) {
+    log::error("mod", "Guest allocation failed: {}", error.what());
+    return 0;
+  } catch (...) {
+    log::error("mod", "Guest allocation failed with an unknown error.");
+    return 0;
+  }
+}
+
+int free_guest_memory(void* context, std::uint64_t address) {
+  if (!context || !address) return 1;
+  try {
+    return static_cast<RuntimeMod*>(context)->guest_api.free(address) ? 0 : 2;
+  } catch (const std::exception& error) {
+    log::error("mod", "Guest free failed: {}", error.what());
+    return 3;
+  } catch (...) {
+    log::error("mod", "Guest free failed with an unknown error.");
+    return 3;
+  }
+}
+
+int call_guest_function(void* context, std::uint64_t function,
+                        const std::uint64_t* args, std::size_t arg_count,
+                        std::uint64_t* result) {
+  if (!context || !result || (arg_count && !args) || arg_count > 8) return 1;
+  try {
+    const auto arguments = std::span(args, arg_count);
+    return static_cast<RuntimeMod*>(context)->guest_api.call(function, arguments,
+                                                             result)
+               ? 0
+               : 2;
+  } catch (const std::exception& error) {
+    log::error("mod", "Guest function call failed: {}", error.what());
+    return 3;
+  } catch (...) {
+    log::error("mod", "Guest function call failed with an unknown error.");
+    return 3;
+  }
 }
 
 void setting_changed(const LazerModuleV2& registered,
@@ -334,7 +454,10 @@ void load_mod(RuntimeMod& runtime) {
   }
 
   runtime.api = {sizeof(LazerHostApiV2), LAZER_MOD_API_VERSION, &runtime,
-                 register_module, add_esp_shader, remove_esp_shader, mod_log};
+                 register_module, add_esp_shader, remove_esp_shader, mod_log,
+                 read_guest_bytes, write_guest_bytes, scan_guest_pattern,
+                 guest_module_base, guest_module_size, allocate_guest_memory,
+                 free_guest_memory, call_guest_function};
   if (init(&runtime.api) != 0) {
     log::error("mod", "{} failed during mod initialization.",
                runtime.manifest.name);

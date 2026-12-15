@@ -199,7 +199,8 @@ function Complete-Build {
     $script:BuildStartButton.Enabled = $true
     $script:BuildCancelButton.Enabled = $false
     $script:BuildActionBox.Enabled = $true
-    $script:BuildConfigBox.Enabled = $script:BuildActionBox.SelectedIndex -eq 0
+    $script:BuildConfigBox.Enabled = $script:BuildActionBox.SelectedIndex -eq 0 -or
+        $script:BuildActionBox.SelectedIndex -eq 2
     if ($Message) {
         Write-BuildLog $Message
     }
@@ -275,11 +276,12 @@ function Start-NextBuildStep {
 }
 
 $actionBox.add_SelectedIndexChanged({
-    if ($actionBox.SelectedIndex -gt 0) {
+    if ($actionBox.SelectedIndex -eq 1 -or $actionBox.SelectedIndex -eq 3) {
         $configBox.SelectedIndex = 1
         $configBox.Enabled = $false
     } else {
-        $configBox.Enabled = $true
+        $configBox.Enabled = $actionBox.SelectedIndex -eq 0 -or
+            $actionBox.SelectedIndex -eq 2
     }
     switch ($actionBox.SelectedIndex) {
         1 { $destinationLabel.Text = "Build output: dist\Lazer-windows64.zip" }

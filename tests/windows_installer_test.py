@@ -22,7 +22,7 @@ packaging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(packaging)
 
 FILES = {
-    "lazer.exe": b"MZ launcher",
+    "venture.exe": b"MZ launcher",
     "venture-runtime.exe": b"MZ runtime",
     "avcodec-62.dll": b"MZ codec",
     "LICENSE": b"MIT\n",
@@ -57,6 +57,8 @@ with tempfile.TemporaryDirectory(prefix="windows-installer-test-") as temporary:
     assert 'InstallDirRegKey HKCU "${APP_KEY}" "InstallLocation"' in installer_source
     assert '$INSTDIR == "$LOCALAPPDATA\\Programs\\Venture"' in installer_source
     assert 'StrCpy $INSTDIR "$LOCALAPPDATA\\Programs\\Lazer"' in installer_source
+    assert '!define MUI_FINISHPAGE_RUN "$INSTDIR\\venture.exe"' in installer_source
+    assert 'lazer.exe' not in installer_source
 
     program_files_x86 = work / "Program Files (x86)"
     installed_makensis = program_files_x86 / "NSIS" / "makensis.exe"
