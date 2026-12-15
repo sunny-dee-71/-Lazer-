@@ -188,6 +188,21 @@ std::optional<Manifest> parse_manifest(const Json& json, const fs::path& file,
       if (!valid_id(module.id) || !valid_text(module.name, 128) ||
           !seen_modules.insert(module.id).second)
         throw std::runtime_error("Invalid or duplicate module declaration.");
+      if (value.contains("categories")) {
+        const auto& categories = field(value, "categories");
+        if (!categories.is_array() || categories.size() > 16)
+          throw std::runtime_error("Module has an invalid category list.");
+        std::set<std::string> seen_categories;
+        for (const auto& item : categories) {
+          if (!item.is_string())
+            throw std::runtime_error("Invalid module category.");
+          auto category = item.get<std::string>();
+          if (!valid_text(category, 32) ||
+              !seen_categories.insert(category).second)
+            throw std::runtime_error("Invalid or duplicate module category.");
+          module.categories.push_back(std::move(category));
+        }
+      }
       const auto& settings = field(value, "settings");
       if (!settings.is_array() || settings.size() > 64)
         throw std::runtime_error("Invalid module settings list.");

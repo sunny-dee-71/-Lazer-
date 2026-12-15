@@ -1,4 +1,5 @@
 #include "common/library/mods.h"
+#include "lazer/common/mods.h"
 
 #include "common/file_ops.h"
 
@@ -96,6 +97,39 @@ TEST_CASE("a qmod manifest gives its loader, files, copies, file types and depen
   CHECK_THROWS(mods::parse_manifest(R"({"id": "a", "version": "one"})"));
   CHECK_THROWS(mods::parse_manifest(R"({"id": "a", "version": "1.0.0", "modloader": "Lemon"})"));
   CHECK_THROWS(mods::parse_manifest(R"({"id": "a", "version": "1.0.0", "modFiles": "lib.so"})"));
+}
+
+TEST_CASE("DLL module manifests keep optional category tags") {
+  std::string parse_error;
+  const auto parsed = lazer::mods::parse_manifest(
+      Json::parse(R"({
+        "manifestVersion": 1, "modId": "cats", "name": "Cats", "version": "1.0.0",
+        "targetPackage": "com.example.game", "binary": "cats.dll", "apiVersion": 2,
+        "architectures": ["windows-x64"],
+        "modules": [
+          {"id": "a", "name": "A", "description": "", "categories": ["visual", "fun"], "settings": []},
+          {"id": "b", "name": "B", "description": "", "settings": []}
+        ]
+      })"),
+      fs::path("cats.dll"), &parse_error);
+  INFO(parse_error);
+  REQUIRE(parsed);
+  REQUIRE(parsed->modules.size() == 2);
+  CHECK(parsed->modules[0].categories == std::vector<std::string>{"visual", "fun"});
+  CHECK(parsed->modules[1].categories.empty());
+  const fs::path file("cats.dll");
+  const auto parse = [&](const Json& categories) {
+    return lazer::mods::parse_manifest(
+        Json{{"manifestVersion", 1}, {"modId", "cats"}, {"name", "Cats"}, {"version", "1.0.0"},
+             {"targetPackage", "com.example.game"}, {"binary", "cats.dll"}, {"apiVersion", 2},
+             {"architectures", Json::array({"windows-x64"})},
+             {"modules", Json::array({{{"id", "a"}, {"name", "A"}, {"description", ""},
+                                      {"categories", categories}, {"settings", Json::array()}}})}},
+        file);
+  };
+  CHECK_FALSE(parse(Json("visual")));
+  CHECK_FALSE(parse(Json::array({"visual", "visual"})));
+  CHECK_FALSE(parse(Json::array({""})));
 }
 
 TEST_CASE("dependency version ranges follow node-semver") {

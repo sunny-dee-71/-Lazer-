@@ -120,6 +120,62 @@ std::string lowercase(std::string s) {
   return s;
 }
 
+bool module_modifier_key(ImGuiKey key) {
+  return key == ImGuiKey_LeftCtrl || key == ImGuiKey_RightCtrl || key == ImGuiKey_LeftShift ||
+         key == ImGuiKey_RightShift || key == ImGuiKey_LeftAlt || key == ImGuiKey_RightAlt ||
+         key == ImGuiKey_LeftSuper || key == ImGuiKey_RightSuper;
+}
+
+std::string module_key_name(ImGuiKey key) {
+  if (key >= ImGuiKey_0 && key <= ImGuiKey_9) return std::string(1, char('0' + key - ImGuiKey_0));
+  if (key >= ImGuiKey_A && key <= ImGuiKey_Z) return std::string(1, char('A' + key - ImGuiKey_A));
+  if (key >= ImGuiKey_F1 && key <= ImGuiKey_F24) return std::format("F{}", 1 + key - ImGuiKey_F1);
+  if (key >= ImGuiKey_Keypad0 && key <= ImGuiKey_Keypad9) return std::format("Keypad{}", key - ImGuiKey_Keypad0);
+  switch (key) {
+    case ImGuiKey_Tab: return "Tab";
+    case ImGuiKey_LeftArrow: return "Left";
+    case ImGuiKey_RightArrow: return "Right";
+    case ImGuiKey_UpArrow: return "Up";
+    case ImGuiKey_DownArrow: return "Down";
+    case ImGuiKey_PageUp: return "PageUp";
+    case ImGuiKey_PageDown: return "PageDown";
+    case ImGuiKey_Home: return "Home";
+    case ImGuiKey_End: return "End";
+    case ImGuiKey_Insert: return "Insert";
+    case ImGuiKey_Delete: return "Delete";
+    case ImGuiKey_Backspace: return "Backspace";
+    case ImGuiKey_Space: return "Space";
+    case ImGuiKey_Enter: return "Enter";
+    case ImGuiKey_Apostrophe: return "Apostrophe";
+    case ImGuiKey_Comma: return "Comma";
+    case ImGuiKey_Minus: return "Minus";
+    case ImGuiKey_Period: return "Period";
+    case ImGuiKey_Slash: return "Slash";
+    case ImGuiKey_Semicolon: return "Semicolon";
+    case ImGuiKey_Equal: return "Equal";
+    case ImGuiKey_LeftBracket: return "LeftBracket";
+    case ImGuiKey_Backslash: return "Backslash";
+    case ImGuiKey_RightBracket: return "RightBracket";
+    case ImGuiKey_GraveAccent: return "GraveAccent";
+    case ImGuiKey_CapsLock: return "CapsLock";
+    case ImGuiKey_ScrollLock: return "ScrollLock";
+    case ImGuiKey_NumLock: return "NumLock";
+    case ImGuiKey_PrintScreen: return "PrintScreen";
+    case ImGuiKey_Pause: return "Pause";
+    case ImGuiKey_KeypadDecimal: return "KeypadDecimal";
+    case ImGuiKey_KeypadDivide: return "KeypadDivide";
+    case ImGuiKey_KeypadMultiply: return "KeypadMultiply";
+    case ImGuiKey_KeypadSubtract: return "KeypadSubtract";
+    case ImGuiKey_KeypadAdd: return "KeypadAdd";
+    case ImGuiKey_KeypadEnter: return "KeypadEnter";
+    case ImGuiKey_KeypadEqual: return "KeypadEqual";
+    case ImGuiKey_AppBack: return "AppBack";
+    case ImGuiKey_AppForward: return "AppForward";
+    case ImGuiKey_Oem102: return "Oem102";
+    default: return {};
+  }
+}
+
 // The name Meta shows for the account: its display name, else its alias.
 std::string account_name(const AccountView& a) {
   if (!a.display_name.empty()) return a.display_name;
@@ -609,6 +665,7 @@ void App::draw() {
       case 3: draw_account(); break;
       case 4: draw_import(); break;
       case 5: draw_controls(); break;
+      case 7: draw_modules_page(); break;
       case 6:
         vr_source_view_->draw(
             *textures_,
@@ -949,6 +1006,7 @@ void App::draw_sidebar() {
                      {tr("Download from vrSrc"), icons::globe, 6},
                      {tr("Import"), icons::package, 4},
                      {tr("Controls"), icons::game, 5},
+                     {tr("Modules"), icons::puzzle, 7},
                      {tr("Settings"), icons::settings, 2}};
   const float icon_offset = s(21);  // fixed center x so icons stay dead-still while collapsing
   for (const auto& item : nav) {
@@ -8189,6 +8247,664 @@ void App::draw_identity_edit_dialog() {
     }
   }
   end_dialog();
+}
+
+void App::draw_modules_page() {
+  namespace lm = lazer::mods;
+  const bool smoke_sample = options_.smoke_view == "modules" || options_.smoke_view == "modules-visual";
+  struct GameChoice {
+    const library::Install* install = nullptr;
+    std::string id, package, name;
+  };
+  std::vector<GameChoice> all_games;
+  std::set<std::string> seen_games;
+  for (const auto& install : installs_) {
+    if (!install.complete) continue;
+    const auto id = install.id();
+    if (id.empty() || !seen_games.insert(id).second) continue;
+    const meta::Game* g = game(install.plan.app_id);
+    std::string name = g ? g->name : !install.label.empty() ? install.label : install.plan.package;
+    all_games.push_back({&install, id, install.plan.package, std::move(name)});
+  }
+  std::ranges::sort(all_games, [](const auto& a, const auto& b) {
+    return lowercase(a.name) < lowercase(b.name);
+  });
+
+  std::vector<GameChoice> games;
+  if (smoke_sample) {
+    games = all_games;
+  } else if (!all_games.empty()) {
+    auto& cache = modules_eligible_cache_;
+    const double now = wall_time();
+    if (cache.generation != mods_generation_ || now - cache.read_at > 2.0 || cache.read_at > now) {
+      cache.generation = mods_generation_;
+      cache.read_at = now;
+      cache.games.clear();
+      for (const auto& g : all_games) {
+        try {
+          const auto installed = lm::scan(lm::dll_mods_dir(data_, g.package));
+          const bool has_modules = std::ranges::any_of(installed, [&](const lm::Installed& entry) {
+            return entry.manifest && entry.manifest->package == g.package && !entry.manifest->modules.empty();
+          });
+          if (has_modules) cache.games.push_back(g.id);
+        } catch (...) {
+        }
+      }
+    }
+    for (const auto& g : all_games)
+      if (std::ranges::find(cache.games, g.id) != cache.games.end()) games.push_back(g);
+  }
+
+  page_title(tr("Modules"));
+  title_gap();
+  if (all_games.empty()) {
+    draw_text(ImGui::GetWindowDrawList(), fonts().semibold, kHeading,
+              {std::round(ImGui::GetCursorScreenPos().x), ImGui::GetCursorScreenPos().y}, color::text,
+              tr("No installed games"));
+    gap(s(30));
+    text(fonts().regular, kBody, color::text2, tr("Install a game to manage its modules."), true);
+    return;
+  }
+  if (games.empty()) {
+    draw_text(ImGui::GetWindowDrawList(), fonts().semibold, kHeading,
+              {std::round(ImGui::GetCursorScreenPos().x), ImGui::GetCursorScreenPos().y}, color::text,
+              tr("No games have modules"));
+    gap(s(30));
+    text(fonts().regular, kBody, color::text2,
+         tr("Install a DLL module for a game to see its modules here."), true);
+    return;
+  }
+
+  int selected_idx = 0;
+  const auto found = std::ranges::find_if(games, [&](const auto& g) { return g.id == modules_page_game_; });
+  if (found == games.end()) {
+    if (!modules_page_game_.empty()) modules_page_category_.clear();
+    modules_page_game_ = games.front().id;
+    modules_page_key_capture_.clear();
+    modules_page_cache_.game.clear();
+    selected_idx = 0;
+  } else {
+    selected_idx = int(found - games.begin());
+  }
+
+  const float content_w = ImGui::GetContentRegionAvail().x;
+  const ImVec2 top = ImGui::GetCursorScreenPos();
+  std::vector<std::string> game_labels;
+  game_labels.reserve(games.size());
+  for (const auto& g : games) game_labels.push_back(g.name);
+  std::vector<const char*> game_items;
+  game_items.reserve(game_labels.size());
+  for (const auto& label : game_labels) game_items.push_back(label.c_str());
+  const float game_dd_w = std::min(s(340), std::max(s(180), content_w * 0.36f));
+  ImGui::SetCursorScreenPos(top);
+  int game_choice = selected_idx;
+  if (dropdown("modules-game", "", game_items.data(), int(game_items.size()), &game_choice, game_dd_w) &&
+      game_choice != selected_idx) {
+    selected_idx = game_choice;
+    modules_page_game_ = games[selected_idx].id;
+    modules_page_category_.clear();
+    modules_page_key_capture_.clear();
+    modules_page_cache_.game.clear();
+    modules_page_anim_start_ = wall_time();
+    request_motion();
+  }
+  const library::Install& selected_install = *games[selected_idx].install;
+  const std::string package = selected_install.plan.package;
+
+  const float more_size = s(38);
+  const ImVec2 more_pos{top.x + content_w - more_size, top.y};
+  ImGui::SetCursorScreenPos(more_pos);
+  if (icon_button("modules-more", icons::more, tr("More options"), 38, true, true))
+    ImGui::OpenPopup("modules-menu");
+  place_menu({more_pos.x + more_size, more_pos.y}, more_size, menu_height(3), 1.f);
+  bool install_dll = false, open_modules_folder = false, refresh_modules = false;
+  if (begin_menu("modules-menu")) {
+    if (menu_item(tr("Install DLL"), icons::package)) install_dll = true;
+    if (menu_item(tr("Open folder"), icons::folder)) open_modules_folder = true;
+    if (menu_item(tr("Refresh"), icons::refresh)) refresh_modules = true;
+    end_menu();
+  }
+  ImGui::SetCursorScreenPos({top.x, top.y + more_size});
+  gap(s(14));
+
+  if (install_dll) choose_mod_file(package, "", true);
+  if (open_modules_folder) {
+    const auto folder = lm::dll_mods_dir(data_, package);
+    action([folder] {
+      fs::create_directories(folder);
+      open_folder(folder);
+    });
+  }
+  if (refresh_modules) {
+    modules_page_cache_.read_at = -10.0;
+    modules_eligible_cache_.read_at = -10.0;
+  }
+
+  std::vector<lm::Installed> smoke_installed;
+  if (smoke_sample) {
+    auto manifest_for = [&](const char* id, const char* name, const char* version) {
+      lm::Manifest m;
+      m.id = id;
+      m.name = name;
+      m.version = version;
+      m.package = package;
+      m.binary = "smoke.dll";
+      m.api_version = 2;
+      m.architectures = {"windows-x64"};
+      return m;
+    };
+    auto slider = [](const char* id, const char* name, double lo, double hi, double step, double def) {
+      lm::Setting setting;
+      setting.id = id;
+      setting.name = name;
+      setting.type = lm::SettingType::slider;
+      setting.minimum = lo;
+      setting.maximum = hi;
+      setting.step = step;
+      setting.default_value = def;
+      return setting;
+    };
+    auto toggle_setting = [](const char* id, const char* name, bool def) {
+      lm::Setting setting;
+      setting.id = id;
+      setting.name = name;
+      setting.type = lm::SettingType::toggle;
+      setting.default_value = def;
+      return setting;
+    };
+    auto dropdown_setting = [](const char* id, const char* name, std::vector<lm::Choice> choices,
+                               const char* def) {
+      lm::Setting setting;
+      setting.id = id;
+      setting.name = name;
+      setting.type = lm::SettingType::dropdown;
+      setting.choices = std::move(choices);
+      setting.default_value = def;
+      return setting;
+    };
+    auto keybind_setting = [](const char* id, const char* name, const char* def) {
+      lm::Setting setting;
+      setting.id = id;
+      setting.name = name;
+      setting.type = lm::SettingType::keybind;
+      setting.default_value = def;
+      return setting;
+    };
+    auto module_for = [](const char* id, const char* name, std::vector<std::string> categories,
+                         std::vector<lm::Setting> settings) {
+      lm::Module module;
+      module.id = id;
+      module.name = name;
+      module.categories = std::move(categories);
+      module.settings = std::move(settings);
+      return module;
+    };
+    auto installed_for = [](lm::Manifest manifest) {
+      lm::Installed installed;
+      installed.file = fs::path("smoke.dll");
+      installed.manifest = std::move(manifest);
+      return installed;
+    };
+    lm::Manifest visual = manifest_for("visual-tools", "Visual Tools", "1.4.0");
+    visual.modules.push_back(module_for("sharpness", "Sharpness", {"visual", "advantage"},
+        {slider("amount", "Sharpness", 0.0, 2.0, 0.05, 1.25),
+         toggle_setting("clamp", "Clamp to 1x", true),
+         dropdown_setting("filter", "Filter",
+                          {{"performance", "Performance"}, {"balanced", "Balanced"}, {"quality", "Quality"}},
+                          "balanced"),
+         keybind_setting("toggle_key", "Toggle key", "F1")}));
+    visual.modules.push_back(module_for("disable-foveation", "Disable Foveation", {"advantage"}, {}));
+    visual.modules.push_back(module_for("brightness", "Brightness", {"visual", "fun"},
+        {slider("level", "Brightness", 0.0, 2.0, 0.05, 1.00),
+         toggle_setting("night_mode", "Night mode", false)}));
+    smoke_installed.push_back(installed_for(std::move(visual)));
+    lm::Manifest comfort = manifest_for("comfort-tools", "Comfort Tools", "0.9.2");
+    comfort.modules.push_back(module_for("fov", "Field of View", {"visual", "comfort"},
+        {slider("horizontal", "Horizontal FOV", 60.0, 120.0, 1.0, 100.0),
+         slider("vertical", "Vertical FOV", 60.0, 120.0, 1.0, 95.0)}));
+    comfort.modules.push_back(module_for("smooth-turning", "Smooth Turning", {"comfort"},
+        {toggle_setting("snap", "Snap turn", false)}));
+    comfort.modules.push_back(module_for("streamer-tools", "Streamer Tools", {"fun"}, {}));
+    smoke_installed.push_back(installed_for(std::move(comfort)));
+    auto& smoke_state = settings_.game_mods[package];
+    if (!smoke_state.is_object()) smoke_state = Json::object();
+    if (!smoke_state.contains("visual-tools")) {
+      Json visual_state = Json::object();
+      visual_state["enabled"] = true;
+      Json visual_modules = Json::object();
+      Json sharp = Json::object();
+      sharp["enabled"] = true;
+      sharp["amount"] = 1.35;
+      sharp["clamp"] = true;
+      sharp["filter"] = "balanced";
+      sharp["toggle_key"] = "F1";
+      Json no_foveation = Json::object();
+      no_foveation["enabled"] = false;
+      Json brightness = Json::object();
+      brightness["enabled"] = false;
+      brightness["level"] = 1.10;
+      brightness["night_mode"] = false;
+      visual_modules["sharpness"] = sharp;
+      visual_modules["disable-foveation"] = no_foveation;
+      visual_modules["brightness"] = brightness;
+      visual_state["modules"] = visual_modules;
+      smoke_state["visual-tools"] = visual_state;
+      Json comfort_state = Json::object();
+      comfort_state["enabled"] = true;
+      Json comfort_modules = Json::object();
+      Json fov = Json::object();
+      fov["enabled"] = true;
+      fov["horizontal"] = 108.0;
+      fov["vertical"] = 100.0;
+      Json smooth = Json::object();
+      smooth["enabled"] = true;
+      smooth["snap"] = false;
+      Json streamer = Json::object();
+      streamer["enabled"] = true;
+      comfort_modules["fov"] = fov;
+      comfort_modules["smooth-turning"] = smooth;
+      comfort_modules["streamer-tools"] = streamer;
+      comfort_state["modules"] = comfort_modules;
+      smoke_state["comfort-tools"] = comfort_state;
+    }
+  } else {
+    auto& cache = modules_page_cache_;
+    const double now = wall_time();
+    if (cache.game != games[selected_idx].id || cache.package != package ||
+        cache.generation != mods_generation_ || now - cache.read_at > 2.0 || cache.read_at > now) {
+      cache.game = games[selected_idx].id;
+      cache.package = package;
+      cache.generation = mods_generation_;
+      cache.read_at = now;
+      try {
+        cache.installed = lm::scan(lm::dll_mods_dir(data_, package));
+      } catch (...) {
+        cache.installed.clear();
+      }
+    }
+  }
+  const auto& installed = smoke_sample ? smoke_installed : modules_page_cache_.installed;
+
+  struct ModuleEntry {
+    const lm::Manifest* manifest = nullptr;
+    const lm::Module* module = nullptr;
+  };
+  std::vector<ModuleEntry> all_modules;
+  std::vector<std::string> categories;
+  for (const auto& entry : installed) {
+    if (!entry.manifest) continue;
+    const auto& manifest = *entry.manifest;
+    if (manifest.package != package) continue;
+    for (const auto& module : manifest.modules) {
+      all_modules.push_back({&manifest, &module});
+      for (const auto& category : module.categories)
+        if (std::ranges::find(categories, category) == categories.end()) categories.push_back(category);
+    }
+  }
+  std::ranges::sort(categories, [](const auto& a, const auto& b) {
+    return lowercase(a) < lowercase(b);
+  });
+  std::ranges::stable_sort(all_modules, [](const auto& a, const auto& b) {
+    return lowercase(a.manifest->name) < lowercase(b.manifest->name);
+  });
+  if (!modules_page_category_.empty() &&
+      std::ranges::find(categories, modules_page_category_) == categories.end())
+    modules_page_category_.clear();
+
+  struct CategoryItem {
+    std::string value, label;
+  };
+  std::vector<CategoryItem> cat_items;
+  cat_items.push_back({"", tr("All")});
+  for (const auto& category : categories) cat_items.push_back({category, category});
+
+  const float body_h = std::max(s(200), ImGui::GetContentRegionAvail().y);
+  const float cat_w = std::clamp(content_w * 0.17f, s(112), s(168));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0, s(4)});
+  ImGui::BeginChild("modules-categories", {cat_w, body_h}, ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+                        ImGuiWindowFlags_NoScrollWithMouse);
+  ImDrawList* cat_dl = ImGui::GetWindowDrawList();
+  for (int i = 0; i < int(cat_items.size()); ++i) {
+    const auto& item = cat_items[i];
+    ImGui::PushID(i);
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float cw = ImGui::GetContentRegionAvail().x;
+    const float ch = s(38);
+    if (ImGui::InvisibleButton("##cat", {cw, ch}) && modules_page_category_ != item.value) {
+      modules_page_category_ = item.value;
+      modules_page_anim_start_ = wall_time();
+      modules_page_key_capture_.clear();
+      request_motion();
+    }
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    const bool current = modules_page_category_ == item.value;
+    const float sel = anim(ImGui::GetID("sel"), current ? 1.f : 0.f, 20);
+    const float hov = anim(ImGui::GetID("hov"), hovered ? 1.f : 0.f, 22);
+    cat_dl->AddRectFilled(p, {p.x + cw, p.y + ch},
+                          color::mix(color::alpha(color::surface, hov * 0.8f), color::selected, sel), s(11));
+    draw_text(cat_dl, fonts().semibold, kSmall + 1,
+              {std::round(p.x + s(12)), text_y(fonts().semibold, kSmall + 1, p.y, ch)},
+              color::mix(color::mix(color::text2, color::text, hov), color::on_selected, sel),
+              ellipsize(fonts().semibold, kSmall + 1, item.label, cw - s(24)));
+    ImGui::PopID();
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+
+  const double elapsed = modules_page_anim_start_ >= 0.0 ? wall_time() - modules_page_anim_start_ : 1.0;
+  float active_t = float(std::clamp(elapsed / 0.16, 0.0, 1.0));
+  if (active_t < 1.f) {
+    active_t = ease_out(active_t);
+    request_motion();
+  }
+
+  ImGui::SameLine(0, s(16));
+  const float main_w = std::max(s(1), content_w - cat_w - s(16));
+  ImGui::BeginChild("modules-grid-scroll", {main_w, body_h}, ImGuiChildFlags_None,
+                    ImGuiWindowFlags_NoScrollWithMouse);
+  smooth_scroll();
+  const float grid_w = std::max(s(1), ImGui::GetContentRegionAvail().x);
+  const ImVec2 grid_origin = ImGui::GetCursorScreenPos();
+  const float gap_x = s(14);
+  const float col_w = std::max(s(100), std::floor((grid_w - gap_x) * 0.5f));
+
+  std::vector<ModuleEntry> shown;
+  for (const auto& entry : all_modules) {
+    if (modules_page_category_.empty() ||
+        std::ranges::find(entry.module->categories, modules_page_category_) != entry.module->categories.end())
+      shown.push_back(entry);
+  }
+
+  const float pad_x = s(18), pad_y = s(18), header_h = s(28), stack_gap = s(14), row_h = s(46), card_gap = s(14);
+  auto card_height = [&](const lm::Module& module) {
+    return pad_y * 2 + header_h +
+           (module.settings.empty() ? 0.f : stack_gap + float(module.settings.size()) * row_h);
+  };
+
+  if (shown.empty()) {
+    draw_text(ImGui::GetWindowDrawList(), fonts().semibold, kHeading,
+              {std::round(grid_origin.x), grid_origin.y + s(18)}, color::text,
+              all_modules.empty() ? tr("No modules for this game") : tr("No modules in this category"));
+    draw_text(ImGui::GetWindowDrawList(), fonts().regular, kBody,
+              {std::round(grid_origin.x), grid_origin.y + s(48)}, color::text2,
+              all_modules.empty() ? tr("Install a DLL module to see its modules here.") : tr("Choose another category."));
+    ImGui::SetCursorScreenPos({grid_origin.x, grid_origin.y + s(92)});
+    ImGui::Dummy({grid_w, s(1)});
+  } else {
+    struct Placement {
+      std::size_t index;
+      int col;
+      float y;
+    };
+    std::vector<Placement> placements;
+    placements.reserve(shown.size());
+    float col_y[2] = {0.f, 0.f};
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+      const float h = card_height(*shown[i].module);
+      const int col = col_y[0] <= col_y[1] ? 0 : 1;
+      placements.push_back({i, col, col_y[col]});
+      col_y[col] += h + card_gap;
+    }
+    float total_h = std::max(col_y[0], col_y[1]);
+    if (total_h > 0.f) total_h -= card_gap;
+    const float slide_x = (1.f - active_t) * s(10);
+    const float slide_y = (1.f - active_t) * s(8);
+    for (const auto& placement : placements) {
+      const auto& entry = shown[placement.index];
+      const auto& manifest = *entry.manifest;
+      const auto& module = *entry.module;
+      const float card_h = card_height(module);
+      const float x = grid_origin.x + slide_x + placement.col * (col_w + gap_x);
+      const float y = grid_origin.y + slide_y + placement.y;
+      ImGui::SetCursorScreenPos({std::round(x), std::round(y)});
+      ImGui::PushID(manifest.id.c_str());
+      ImGui::PushID(module.id.c_str());
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, color::surface);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad_x, pad_y});
+      ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, s(14));
+      ImGui::BeginChild("##module-card", {col_w, card_h}, ImGuiChildFlags_AlwaysUseWindowPadding,
+                        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+      ImDrawList* dl = ImGui::GetWindowDrawList();
+      const ImVec2 inner = ImGui::GetCursorScreenPos();
+      const float inner_w = ImGui::GetContentRegionAvail().x;
+
+      auto& game_state = settings_.game_mods[package];
+      if (!game_state.is_object()) game_state = Json::object();
+      auto& mod_state = game_state[manifest.id];
+      if (!mod_state.is_object()) mod_state = Json::object();
+      if (!mod_state["modules"].is_object()) mod_state["modules"] = Json::object();
+      auto& module_state = mod_state["modules"][module.id];
+      if (!module_state.is_object()) module_state = Json::object();
+      auto state_field = [](const Json& object, const char* key, bool fallback) {
+        return object.is_object() && object.contains(key) && object[key].is_boolean()
+                   ? object[key].get<bool>()
+                   : fallback;
+      };
+      const bool mod_enabled = state_field(mod_state, "enabled", false);
+      const bool explicit_enabled =
+          module_state.contains("enabled") && module_state["enabled"].is_boolean();
+      bool module_enabled =
+          mod_enabled ? (explicit_enabled ? module_state["enabled"].get<bool>() : true) : false;
+      auto save = [this] { action([this] { save_settings(); }); };
+
+      std::string title_text = module.name;
+      for (const auto& category : module.categories) title_text += " [" + category + "]";
+      const float title_w = std::max(s(24), inner_w - s(44) - s(12));
+      draw_text(dl, fonts().bold, kHeading,
+                {std::round(inner.x), text_y(fonts().bold, kHeading, inner.y, header_h)}, color::text,
+                ellipsize(fonts().bold, kHeading, title_text, title_w));
+      ImGui::SetCursorScreenPos(
+          {std::round(inner.x + inner_w - s(44)), std::round(inner.y + (header_h - s(24)) * 0.5f)});
+      bool header_enabled = module_enabled;
+      if (toggle("module-enabled", &header_enabled)) {
+        const bool turn_on = header_enabled;
+        module_enabled = turn_on;
+        if (turn_on) {
+          if (!mod_enabled) {
+            for (const auto& other : manifest.modules) {
+              if (other.id == module.id) continue;
+              auto& other_state = mod_state["modules"][other.id];
+              if (!other_state.is_object()) other_state = Json::object();
+              other_state["enabled"] = false;
+            }
+            mod_state["enabled"] = true;
+          }
+          module_state["enabled"] = true;
+        } else {
+          module_state["enabled"] = false;
+          if (mod_enabled) {
+            bool any_on = false;
+            for (const auto& other : manifest.modules) {
+              if (other.id == module.id) continue;
+              bool other_on = true;
+              if (mod_state["modules"].contains(other.id) && mod_state["modules"][other.id].is_object() &&
+                  mod_state["modules"][other.id].contains("enabled") &&
+                  mod_state["modules"][other.id]["enabled"].is_boolean())
+                other_on = mod_state["modules"][other.id]["enabled"].get<bool>();
+              if (other_on) {
+                any_on = true;
+                break;
+              }
+            }
+            mod_state["enabled"] = any_on;
+          }
+        }
+        save();
+      }
+
+      if (!module.settings.empty()) {
+        const Json values = lm::module_values(module, module_state);
+        const float col_gap = s(8);
+        const float value_w = s(46);
+        const float control_w = std::clamp(inner_w * 0.38f, s(78), s(188));
+        const float label_w = std::max(s(40), inner_w - control_w - value_w - col_gap * 2);
+        for (std::size_t i = 0; i < module.settings.size(); ++i) {
+          const auto& setting = module.settings[i];
+          const float ry = inner.y + header_h + stack_gap + float(i) * row_h;
+          const float cy = ry + row_h * 0.5f;
+          const float control_x = inner.x + label_w + col_gap;
+          draw_text(dl, fonts().regular, kSmall,
+                    {std::round(inner.x), text_y(fonts().regular, kSmall, ry, row_h)}, color::text,
+                    ellipsize(fonts().regular, kSmall, setting.name, label_w));
+          ImGui::PushID(setting.id.c_str());
+          if (setting.type == lm::SettingType::slider) {
+            double value = values.contains(setting.id) && values[setting.id].is_number()
+                               ? values[setting.id].get<double>()
+                               : setting.minimum;
+            float slider_value = float(value);
+            const float slider_h = s(36);
+            ImGui::SetCursorScreenPos({std::round(control_x), std::round(cy - slider_h * 0.5f)});
+            const ImVec2 slider_pos = ImGui::GetCursorScreenPos();
+            const bool slider_changed = [&] {
+              ImGui::InvisibleButton("##value", {control_w, slider_h});
+              const bool hov = ImGui::IsItemHovered();
+              const bool active = ImGui::IsItemActive();
+              const float pad = s(12);
+              const float x0 = slider_pos.x + pad, x1 = slider_pos.x + control_w - pad;
+              const float range = float(setting.maximum - setting.minimum);
+              float t = range > 0.f ? std::clamp((slider_value - float(setting.minimum)) / range, 0.f, 1.f) : 0.f;
+              bool changed = false;
+              if (active && x1 > x0) {
+                const float next_t = std::clamp((ImGui::GetIO().MousePos.x - x0) / (x1 - x0), 0.f, 1.f);
+                const float next = float(setting.minimum) + next_t * range;
+                if (next != slider_value) {
+                  slider_value = next;
+                  changed = true;
+                }
+                t = next_t;
+              }
+              ImDrawList* sdl = ImGui::GetWindowDrawList();
+              const float ty = slider_pos.y + slider_h * 0.5f;
+              const float track_h = s(6);
+              sdl->AddRectFilled({x0, ty - track_h * 0.5f}, {x1, ty + track_h * 0.5f}, color::surface_hi,
+                                 track_h * 0.5f);
+              const float fill_x = x0 + (x1 - x0) * t;
+              if (t > 0.001f)
+                sdl->AddRectFilled({x0, ty - track_h * 0.5f}, {fill_x, ty + track_h * 0.5f}, color::accent,
+                                   track_h * 0.5f);
+              sdl->AddCircleFilled({fill_x, ty}, s(8),
+                                   active ? color::accent_hi : hov ? color::accent : color::selected);
+              if (hov || active) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+              return changed;
+            }();
+            if (slider_changed) {
+              double next = double(slider_value);
+              if (setting.step > 0.0) {
+                const double steps = std::round((next - setting.minimum) / setting.step);
+                next = std::clamp(setting.minimum + steps * setting.step, setting.minimum, setting.maximum);
+              }
+              value = next;
+              module_state[setting.id] = next;
+            }
+            if (ImGui::IsItemDeactivated()) save();
+            const std::string readout = std::format("{:.2f}", value);
+            const ImVec2 rsize = measure(fonts().regular, kSmall, readout);
+            draw_text(dl, fonts().regular, kSmall,
+                      {std::round(inner.x + inner_w - rsize.x), text_y(fonts().regular, kSmall, ry, row_h)},
+                      color::text2, readout);
+          } else if (setting.type == lm::SettingType::dropdown) {
+            std::vector<const char*> labels;
+            labels.reserve(setting.choices.size());
+            int current = 0;
+            const std::string selected_id =
+                values.contains(setting.id) && values[setting.id].is_string()
+                    ? values[setting.id].get<std::string>()
+                    : (setting.choices.empty() ? std::string() : setting.choices.front().id);
+            for (int ci = 0; ci < int(setting.choices.size()); ++ci) {
+              labels.push_back(setting.choices[ci].label.c_str());
+              if (setting.choices[ci].id == selected_id) current = ci;
+            }
+            if (!labels.empty()) {
+              int choice = current;
+              ImGui::SetCursorScreenPos({std::round(control_x), std::round(cy - s(19))});
+              if (dropdown("choice", "", labels.data(), int(labels.size()), &choice, control_w) && choice != current) {
+                module_state[setting.id] = setting.choices[size_t(choice)].id;
+                save();
+              }
+            }
+          } else if (setting.type == lm::SettingType::toggle) {
+            bool value = values.contains(setting.id) && values[setting.id].is_boolean()
+                             ? values[setting.id].get<bool>()
+                             : false;
+            ImGui::SetCursorScreenPos({std::round(control_x), std::round(cy - s(12))});
+            if (toggle("value", &value)) {
+              module_state[setting.id] = value;
+              save();
+            }
+          } else if (setting.type == lm::SettingType::keybind) {
+            const std::string capture_id = manifest.id + ":" + module.id + ":" + setting.id;
+            std::string current = values.contains(setting.id) && values[setting.id].is_string()
+                                      ? values[setting.id].get<std::string>()
+                                      : std::string();
+            bool capturing = modules_page_key_capture_ == capture_id;
+            if (capturing) {
+              if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+                modules_page_key_capture_.clear();
+                capturing = false;
+              } else {
+                const auto& io = ImGui::GetIO();
+                for (int code = ImGuiKey_NamedKey_BEGIN; code < ImGuiKey_NamedKey_END; ++code) {
+                  const auto key = static_cast<ImGuiKey>(code);
+                  if (key == ImGuiKey_Escape || module_modifier_key(key) || !ImGui::IsKeyPressed(key, false))
+                    continue;
+                  const std::string name = module_key_name(key);
+                  if (name.empty()) continue;
+                  std::string binding;
+                  if (io.KeyCtrl) binding += "Ctrl+";
+                  if (io.KeyAlt) binding += "Alt+";
+                  if (io.KeyShift) binding += "Shift+";
+                  if (io.KeySuper) binding += "Super+";
+                  binding += name;
+                  module_state[setting.id] = binding;
+                  save();
+                  current = binding;
+                  modules_page_key_capture_.clear();
+                  capturing = false;
+                  break;
+                }
+              }
+            }
+            const char* prompt = capturing ? tr("Press a key...") : current.empty() ? tr("Set key") : current.c_str();
+            std::string button_label = ellipsize(fonts().semibold, kBody, prompt, control_w - s(18));
+            button_label += "##keybind";
+            ImGui::SetCursorScreenPos({std::round(control_x), std::round(cy - s(19))});
+            if (button(button_label.c_str(), 0, Tone::secondary, {control_w, s(38)})) {
+              modules_page_key_capture_ = capturing ? std::string() : capture_id;
+              request_motion();
+            }
+          }
+          ImGui::PopID();
+        }
+      }
+
+      if (!module_enabled) {
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 ws = ImGui::GetWindowSize();
+        dl->AddRectFilled(wp, {wp.x + ws.x, wp.y + ws.y}, color::alpha(color::bg, 0.42f), s(14));
+      }
+      ImGui::EndChild();
+      ImGui::PopStyleVar(2);
+      ImGui::PopStyleColor();
+      ImGui::PopID();
+      ImGui::PopID();
+    }
+    ImGui::SetCursorScreenPos({grid_origin.x, grid_origin.y + total_h});
+    ImGui::Dummy({grid_w, s(1)});
+  }
+
+  if (active_t < 0.999f) {
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    fg->PushClipRect(wp, {wp.x + ws.x, wp.y + ws.y}, true);
+    fg->AddRectFilled(wp, {wp.x + ws.x, wp.y + ws.y}, color::alpha(color::bg, (1.f - active_t) * 0.9f));
+    fg->PopClipRect();
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
 }
 
 }  // namespace venture::launcher

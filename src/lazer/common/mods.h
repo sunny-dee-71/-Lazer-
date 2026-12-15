@@ -24,6 +24,7 @@ struct Setting {
 };
 struct Module {
   std::string id, name, description;
+  std::vector<std::string> categories;
   std::vector<Setting> settings;
 };
 struct Manifest {

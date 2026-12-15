@@ -16,6 +16,7 @@
 #include "common/controls.h"
 #include "common/openxr_layers.h"
 #include "common/library/mods.h"
+#include "lazer/common/mods.h"
 #include <map>
 #include <memory>
 
@@ -310,7 +311,7 @@ private:
   // import page; "Add mods" on a game's Mods tab picks files for that game.
   void take_dropped(const fs::path &file);
   // Mods, or with `obb` the file to write over that expansion file.
-  void choose_mod_file(const std::string &app_id, const std::string &obb = {});
+  void choose_mod_file(const std::string &app_id, const std::string &obb = {}, bool dll_only = false);
   struct ModPick {
     std::string id, obb;
     fs::path file;
@@ -327,6 +328,26 @@ private:
   const ModsSummary& mods_summary(const std::string& package, const fs::path& install);
   void draw_mods(const fs::path& install, const std::string& app_id,
                  const std::string& package, float width);
+  void draw_modules_page();
+  // Global Modules tab state: selected game and category, keybind capture,
+  // and the cached DLL module scan for the selected game.
+  std::string modules_page_game_;
+  std::string modules_page_category_;
+  std::string modules_page_key_capture_;
+  double modules_page_anim_start_ = -10.0;
+  struct ModulesPageCache {
+    std::string game, package;
+    std::uint64_t generation = ~0ull;
+    double read_at = -10.0;
+    std::vector<lazer::mods::Installed> installed;
+  };
+  ModulesPageCache modules_page_cache_;
+  struct ModulesEligibleCache {
+    std::uint64_t generation = ~0ull;
+    double read_at = -10.0;
+    std::vector<std::string> games;
+  };
+  ModulesEligibleCache modules_eligible_cache_;
   bool open_modules_window(const fs::path& install, const std::string& app_id,
                            const std::string& package);
   void close_modules_window();

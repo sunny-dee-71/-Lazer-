@@ -278,6 +278,10 @@ App::App(Options options) : Core(std::move(options)) {
     page_ = 3;
   if (options_.smoke_view.starts_with("controls"))
     page_ = 5;
+  if (options_.smoke_view.starts_with("modules")) {
+    page_ = 7;
+    if (options_.smoke_view == "modules-visual") modules_page_category_ = "visual";
+  }
   // The manual sign-in steps, with an example link (nothing is sent to Meta).
   // manual-sign-in-paste: where Lazer cannot open oculus:// links.
   if (options_.smoke_view == "manual-sign-in" || options_.smoke_view == "manual-sign-in-paste") {
@@ -708,7 +712,8 @@ void App::take_import_picks() {
     action([&] {
       if (!obb.empty()) return replace_obb(id, obb, file);
       if (file.extension() == ".dll") {
-        const auto install = installed_package(id);
+        const auto* install = installed_package(id);
+        if (!install) install = installed(id);
         if (!install)
           throw std::runtime_error(i18n::tr("Install this game first."));
         const auto folder = lazer::mods::dll_mods_dir(data_, install->plan.package);
@@ -716,6 +721,7 @@ void App::take_import_picks() {
         fs::copy_file(file, folder / file.filename(),
                       fs::copy_options::overwrite_existing);
         ++mods_generation_;
+        modules_tab_->invalidate(install->plan.package);
         notice_ = i18n::tr("DLL mod added.");
         return;
       }
@@ -738,6 +744,7 @@ void App::take_dropped(const fs::path &file) {
         fs::copy_file(file, folder / file.filename(),
                       fs::copy_options::overwrite_existing);
         ++mods_generation_;
+        modules_tab_->invalidate(install->plan.package);
         notice_ = i18n::tr("DLL mod added.");
         taken = true;
       }
@@ -751,7 +758,7 @@ void App::take_dropped(const fs::path &file) {
   if (!taken && !failed) scan_local(file);
 }
 
-void App::choose_mod_file(const std::string &app_id, const std::string &obb) {
+void App::choose_mod_file(const std::string &app_id, const std::string &obb, bool dll_only) {
   struct Pick {
     App *app;
     std::string id, obb;
@@ -770,12 +777,15 @@ void App::choose_mod_file(const std::string &app_id, const std::string &obb) {
   };
   static SDL_DialogFileFilter filters[] = {{nullptr, "qmod;apk;zip;dll;so"}, {nullptr, "*"}};
   static SDL_DialogFileFilter obb_filters[] = {{nullptr, "obb"}, {nullptr, "*"}};
-  // i18n: File type filters in the system's file picker for a game's mods (.qmod, .apk, .zip, .dll, .so) and expansion files (.obb).
+  static SDL_DialogFileFilter dll_filters[] = {{nullptr, "dll"}, {nullptr, "*"}};
+  // i18n: File type filters in the system's file picker for a game's mods (.qmod, .apk, .zip, .dll, .so), expansion files (.obb), and DLL modules.
   filters[0].name = i18n::tr("Mods");
   obb_filters[0].name = i18n::tr("Expansion files");
-  filters[1].name = obb_filters[1].name = i18n::tr("All files");
-  SDL_ShowOpenFileDialog(picked, new Pick{this, app_id, obb}, window_, obb.empty() ? filters : obb_filters, 2, nullptr,
-                         obb.empty());
+  dll_filters[0].name = i18n::tr("DLL modules");
+  filters[1].name = obb_filters[1].name = dll_filters[1].name = i18n::tr("All files");
+  SDL_ShowOpenFileDialog(picked, new Pick{this, app_id, obb}, window_,
+                         dll_only ? dll_filters : (obb.empty() ? filters : obb_filters), 2, nullptr,
+                         dll_only ? false : obb.empty());
 }
 
 void App::report_smoke() {
